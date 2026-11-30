@@ -3085,7 +3085,7 @@
   function restockRows() {
     var r = state.restock, g = restockGrowth() / 100, pf = state.rsProduct || 'All';
     return r.rows.filter(function (x) { return pf === 'All' || x.productName === pf; }).map(function (x) {
-      var base = Math.max(x.last, x.now);
+      var base = x.now;
       var forecast = Math.ceil(base * (1 + g));
       var onHand = (x.owned || 0) + (x.atSchool || 0) + (x.inStorage || 0);
       return Object.assign({}, x, { forecast: forecast, onHand: onHand, order: Math.max(0, forecast - onHand), noStock: !x.owned && x.atSchool == null && !x.inStorage });
@@ -3124,7 +3124,7 @@
           '<td style="text-align:right" title="Rental units the school already has ' + fmtNum(x.owned || 0) + ', free at the school ' + fmtNum(x.atSchool || 0) + ', in its storage ' + fmtNum(x.inStorage || 0) + '">' + (x.noStock ? '<span class="muted">No count</span>' : fmtNum(x.onHand)) + '</td>' +
           '<td style="text-align:right">' + (x.order ? '<b class="rs-need">' + fmtNum(x.order) + '</b>' : '<span class="muted">0</span>') + '</td></tr>';
       }).join('') : '<tr><td colspan="7"><div class="empty">No rental orders found for these seasons.</div></td></tr>') +
-      '</tbody></table></div><div class="tfoot"><span>Seasons run March to February, so spring orders for the fall count toward that fall. Last season includes orders from the old website. Loft configurations are left out (a setup service, not units). Units needed = rentals out at the busiest point (year-long plus the larger of fall or spring) plus units sold. Forecast = the higher of last season (' + esc(r.lastSeason) + ') and this season, plus ' + restockGrowth() + '%. On hand = rental units the school already has (they come back each year), plus free stock at the school and units in its storage. Suggested order = forecast minus on hand. Growth % is saved in this browser.</span></div></section>';
+      '</tbody></table></div><div class="tfoot"><span>Seasons run March to February, so spring orders for the fall count toward that fall. Last season includes orders from the old website. Loft configurations are left out (a setup service, not units). Units needed = rentals out at the busiest point (year-long plus the larger of fall or spring) plus units sold. Forecast = this season plus ' + restockGrowth() + '% (last season, ' + esc(r.lastSeason) + ', is shown for comparison). On hand = rental units the school already has (they come back each year), plus free stock at the school and units in its storage. Suggested order = forecast minus on hand. Growth % is saved in this browser.</span></div></section>';
   }
 
   function exportRestockCsv() {
