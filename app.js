@@ -3087,10 +3087,15 @@
     return r.rows.filter(function (x) { return pf === 'All' || x.productName === pf; }).map(function (x) {
       var base = Math.max(x.last, x.now);
       var forecast = Math.ceil(base * (1 + g));
-      var onHand = (x.atSchool || 0) + (x.inStorage || 0);
-      return Object.assign({}, x, { forecast: forecast, onHand: onHand, order: Math.max(0, forecast - onHand), noStock: x.atSchool == null && !x.inStorage });
+      var onHand = (x.owned || 0) + (x.atSchool || 0) + (x.inStorage || 0);
+      return Object.assign({}, x, { forecast: forecast, onHand: onHand, order: Math.max(0, forecast - onHand), noStock: !x.owned && x.atSchool == null && !x.inStorage });
     }).filter(function (x) { return !state.rsShort || x.order > 0; })
       .sort(function (a, b) { return b.order - a.order || a.school.localeCompare(b.school); });
+  }
+
+  function rsTip(x, w) {
+    var rent = w === 'last' ? x.lastRent : x.nowRent, sold = w === 'last' ? x.lastSold : x.nowSold;
+    return rent == null ? '' : ' title="Rented at the busiest point ' + fmtNum(rent) + ', sold ' + fmtNum(sold || 0) + '"';
   }
 
   function invRestock() {
@@ -3115,11 +3120,11 @@
       '<section class="tablecard" aria-label="Restock by school"><div class="scroll"><table><thead><tr><th>School</th><th>Product</th><th style="text-align:right">Last season</th><th style="text-align:right">This season</th><th style="text-align:right">Forecast</th><th style="text-align:right">On hand</th><th style="text-align:right">Suggested order</th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (x) {
         return '<tr><td><a class="plain" href="' + schoolHref(x.school) + '"><b>' + esc(x.school) + '</b></a></td><td>' + esc(x.productName) + '</td>' +
-          '<td style="text-align:right">' + fmtNum(x.last) + '</td><td style="text-align:right">' + fmtNum(x.now) + '</td><td style="text-align:right">' + fmtNum(x.forecast) + '</td>' +
-          '<td style="text-align:right" title="At the school ' + fmtNum(x.atSchool || 0) + ', in its storage ' + fmtNum(x.inStorage || 0) + '">' + (x.noStock ? '<span class="muted">No count</span>' : fmtNum(x.onHand)) + '</td>' +
+          '<td style="text-align:right"' + rsTip(x, 'last') + '>' + fmtNum(x.last) + '</td><td style="text-align:right"' + rsTip(x, 'now') + '>' + fmtNum(x.now) + '</td><td style="text-align:right">' + fmtNum(x.forecast) + '</td>' +
+          '<td style="text-align:right" title="Rental units the school already has ' + fmtNum(x.owned || 0) + ', free at the school ' + fmtNum(x.atSchool || 0) + ', in its storage ' + fmtNum(x.inStorage || 0) + '">' + (x.noStock ? '<span class="muted">No count</span>' : fmtNum(x.onHand)) + '</td>' +
           '<td style="text-align:right">' + (x.order ? '<b class="rs-need">' + fmtNum(x.order) + '</b>' : '<span class="muted">0</span>') + '</td></tr>';
       }).join('') : '<tr><td colspan="7"><div class="empty">No rental orders found for these seasons.</div></td></tr>') +
-      '</tbody></table></div><div class="tfoot"><span>Forecast = the higher of last season (' + esc(r.lastSeason) + ') and this season so far, plus ' + restockGrowth() + '%. On hand = rental stock at the school (Inventory Dashboard) plus units in the school\'s storage. Suggested order = forecast minus on hand. Growth % is saved in this browser.</span></div></section>';
+      '</tbody></table></div><div class="tfoot"><span>Seasons run March to February, so spring orders for the fall count toward that fall. Units needed = rentals out at the busiest point (year-long plus the larger of fall or spring) plus units sold. Forecast = the higher of last season (' + esc(r.lastSeason) + ') and this season, plus ' + restockGrowth() + '%. On hand = rental units the school already has (they come back each year), plus free stock at the school and units in its storage. Suggested order = forecast minus on hand. Growth % is saved in this browser.</span></div></section>';
   }
 
   function exportRestockCsv() {
