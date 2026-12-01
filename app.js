@@ -108,6 +108,7 @@
     ext: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
     link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
     check: 'M5 12l5 5L20 7',
+    clip: 'M9 3h6v3H9zM8 4.5H6a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5.5a1 1 0 0 0-1-1h-2M9 14l2 2 4-4',
     alert: 'M12 3l10 18H2L12 3zM12 10v4M12 17.5v.5',
     spark: 'M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1',
     lock: 'M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3',
@@ -560,6 +561,7 @@
       nav = navLink('#/', 'home', 'Home', r === 'home') +
         '<span class="nav-label">Directory</span>' +
         navLink('#/schools', 'school', 'Schools', r === 'schools' || r === 'school') +
+        (can('onboarding') ? navLink('#/onboarding', 'clip', 'Onboarding', r === 'onboarding') : '') +
         (can('contacts') ? navLink('#/contacts', 'users', 'Contacts', r === 'contacts', reviewCount ? '<span class="count">' + reviewCount + '</span>' : '') : '') +
         (can('contract.docs') ? navLink('#/contracts', 'file', 'Contracts', r === 'contracts', renewCount ? '<span class="count">' + renewCount + '</span>' : '') : '') +
         (can('map') ? navLink('#/map', 'map', 'Map', r === 'map') : '') +
@@ -619,7 +621,7 @@
       h = h.slice(0, qIndex);
     }
     var parts = h.split('/');
-    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
+    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
     if (parts[0] === 'school' && parts[1]) return { name: 'school', school: decodeURIComponent(parts.slice(1).join('/')), query: query };
     if (parts[0] === 'logs' && LOG_NAMES[parts[1]]) return { name: 'logs', type: parts[1], query: query };
     if (parts[0] === 'schools' && can('directory')) return { name: 'schools', query: query };
@@ -629,6 +631,7 @@
     if (parts[0] === 'assets' && can('assets')) return { name: 'assets', query: query };
     if (parts[0] === 'finance' && can('finance')) return { name: 'finance', query: query };
     if (parts[0] === 'inventory' && can('inventory')) return { name: 'inventory', query: query };
+    if (parts[0] === 'onboarding' && can('onboarding')) return { name: 'onboarding', query: query };
     if (parts[0] === 'season' && (can('logs') || can('inventory'))) return { name: 'season', query: query };
     return { name: 'home', query: query };
   }
@@ -657,6 +660,7 @@
     else if (route.name === 'inventory') html = viewInventory(route.query);
     else if (route.name === 'lost') html = viewLost();
     else if (route.name === 'season') html = viewSeason(route.query);
+    else if (route.name === 'onboarding') html = viewOnboarding();
     else if (r === 'Manager') html = viewManagerHome();
     else if (isTeam()) html = viewTeamHome();
     else if (r === 'Campus Manager') html = viewCampusHome();
@@ -672,6 +676,7 @@
     if (route.name === 'school' && r !== 'School Admin') loadSchool(route.school);
     if (route.name === 'map') initMap(route.query);
     if (route.name === 'season') { loadSeason(); startSeasonRefresh(); }
+    if (route.name === 'onboarding') loadOnboarding();
     if (route.name === 'inventory') loadInventory(true).then(paintInventory).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#inv-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
     if (route.name === 'finance') loadFinance(true).then(paintFinance).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#fin-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
   }
@@ -956,7 +961,8 @@
       '<section class="card span-all" style="gap:6px"><div class="card-head" style="margin-bottom:8px"><h2>Change history</h2><span class="hint">Every save is kept</span></div><div id="history">' + historyList(res.history) + '</div></section>' : '';
 
     var contractsCard = docs ? contractRecords(s.name, res, mgr) : '';
-    body.innerHTML = '<div class="grid">' + (s.health ? health : '') + contract + stock + contactsCard(s.name, res.contacts || [], res.contactHistory) + storageCard(s.name, res.storage, res.storageHistory) + contractsCard + (can('logs') || role() === 'Campus Manager' ? logs : '') + profileCard(res.profile) + schoolAssetsCard(res.profile) + marketingKitCard(s.name) + billingCard(res.billing, s.name) + (can('inventory') ? inventoryCard(res.inventory, s.name) : '') + people + activity + reg + editor + '</div>';
+    var ob = res.onboarding, obCard = onboardingCard(ob, s.name), obFirst = ob && ob.started && ob.done < ob.total;
+    body.innerHTML = '<div class="grid">' + (obFirst ? obCard : '') + (s.health ? health : '') + contract + stock + contactsCard(s.name, res.contacts || [], res.contactHistory) + storageCard(s.name, res.storage, res.storageHistory) + contractsCard + (can('logs') || role() === 'Campus Manager' ? logs : '') + profileCard(res.profile) + schoolAssetsCard(res.profile) + marketingKitCard(s.name) + billingCard(res.billing, s.name) + (can('inventory') ? inventoryCard(res.inventory, s.name) : '') + (obFirst ? '' : obCard) + people + activity + reg + editor + '</div>';
   }
 
   function contractRecords(schoolName, res, editable) {
@@ -3134,6 +3140,80 @@
   }
 
   /* ---------------------------------------------------------------- */
+  /* Onboarding checklist                                             */
+  /* ---------------------------------------------------------------- */
+
+  function onboardingCard(ob, schoolName) {
+    if (!ob || !can('onboarding')) return '';
+    if (!ob.started) {
+      return '<section class="card" aria-labelledby="ob-h"><div class="card-head"><h2 id="ob-h">Onboarding</h2></div>' +
+        '<p class="small muted" style="margin:0">New school? Track contract, website, operations and stock setup in one checklist.</p>' +
+        '<button type="button" class="btn sm" style="align-self:flex-start" data-action="ob-start" data-school="' + esc(schoolName) + '">' + icon('clip', 16, 2) + 'Start onboarding checklist</button></section>';
+    }
+    var pct = Math.round(ob.done / ob.total * 100);
+    var cols = ob.groups.map(function (g, gi) {
+      var its = ob.items.filter(function (i) { return i.group === gi; });
+      var d = its.filter(function (i) { return i.done; }).length;
+      return '<div class="obcol"><div class="card-head"><span class="legend-title">' + esc(g) + '</span><span class="small ' + (d === its.length ? 'ob-ok' : 'muted') + '">' + d + ' of ' + its.length + '</span></div>' +
+        its.map(function (i) {
+          var meta = i.auto ? '<span class="chip">Auto</span>' : i.done && i.by ? '<span class="small muted">' + esc(i.by) + (i.at ? ', ' + esc(relTime(i.at)) : '') + '</span>' : '';
+          return '<label class="obitem' + (i.done ? ' done' : '') + '"><input type="checkbox" class="ob-item" data-school="' + esc(schoolName) + '" data-item="' + esc(i.id) + '"' + (i.done ? ' checked' : '') + (i.auto ? ' disabled title="Ticked from data already in Pangia"' : '') + '>' +
+            '<span class="t"><span>' + esc(i.label) + '</span>' + meta + '</span></label>';
+        }).join('') + '</div>';
+    }).join('');
+    return '<section class="card span-all" aria-labelledby="ob-h"><div class="card-head"><h2 id="ob-h">Onboarding checklist</h2><span class="row" style="gap:12px"><span class="small muted">' + ob.done + ' of ' + ob.total + ' done' + (ob.startedBy ? ' · started by ' + esc(ob.startedBy) + ' ' + esc(relTime(ob.startedAt)) : '') + '</span>' +
+      (isManager() ? '<button type="button" class="btn sm" data-action="ob-stop" data-school="' + esc(schoolName) + '">Stop tracking</button>' : '') + '</span></div>' +
+      '<div class="sprog" style="height:10px"><i class="' + (pct === 100 ? 'good' : '') + '" style="width:' + pct + '%"></i></div>' +
+      (pct === 100 ? '<div class="badge b-good" style="align-self:flex-start">' + icon('check', 14, 2.4) + 'Fully onboarded</div>' : '') +
+      '<div class="obgrid">' + cols + '</div>' +
+      '<p class="small muted" style="margin:0">Items marked Auto tick themselves from contracts, contacts, storage, logs, assets and inventory. Tick the rest by hand.</p></section>';
+  }
+
+  function viewOnboarding() {
+    return '<header class="pagehead"><div class="titles"><h1 class="h1">Onboarding</h1><p class="sub">Every new school\'s setup in one place: contract and billing, website and marketing, operations, and stock.</p></div></header>' +
+      '<div id="ob-body"><div class="skel" style="height:80px"></div><div class="skel" style="height:320px;margin-top:20px"></div></div>';
+  }
+
+  function loadOnboarding() {
+    return api('onboarding', {}).then(function (r) { state.ob = r; paintOnboarding(); })
+      .catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#ob-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
+  }
+
+  function paintOnboarding() {
+    var b = $('#ob-body'), r = state.ob;
+    if (!b || !r || parseRoute().name !== 'onboarding') return;
+    var on = {}; r.schools.forEach(function (x) { on[schoolKey(x.school)] = true; });
+    var left = r.all.filter(function (n) { return !on[schoolKey(n)]; }).sort();
+    var picker = '<section class="card"><div class="card-head"><h2>Start a checklist</h2></div><div class="row" style="gap:12px">' +
+      '<div class="field" style="width:340px"><label for="ob-pick">School</label><select id="ob-pick"><option value="">Pick a school</option>' + left.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('') + '</select></div>' +
+      '<button type="button" class="btn primary" style="align-self:flex-end" data-action="ob-start-pick">' + icon('plus', 16, 2) + 'Start</button></div>' +
+      '<p class="small muted" style="margin:0">A school has to be in the directory first. Add new schools to the school list sheet.</p></section>';
+    var rows = r.schools.length ? r.schools.map(function (x) {
+      var pct = Math.round(x.done / x.total * 100);
+      return '<tr><td><a class="plain" href="' + schoolHref(x.school) + '"><b>' + esc(x.school) + '</b></a></td>' +
+        '<td><div class="sprog"><i class="' + (pct === 100 ? 'good' : '') + '" style="width:' + pct + '%"></i></div><span class="small muted">' + x.done + ' of ' + x.total + '</span></td>' +
+        x.groups.map(function (g) { return '<td style="text-align:center"><span class="small ' + (g.done === g.total ? 'ob-ok' : '') + '">' + g.done + '/' + g.total + '</span></td>'; }).join('') +
+        '<td class="small">' + (x.next ? esc(x.next) : '<span class="badge b-good">Done</span>') + '</td><td class="small muted">' + esc(relTime(x.startedAt)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="8"><div class="empty">No schools are being onboarded. Pick a new school above to start its checklist.</div></td></tr>';
+    b.innerHTML = picker + '<section class="tablecard" style="margin-top:20px" aria-label="Schools being onboarded"><div class="scroll"><table><thead><tr><th>School</th><th style="width:20%">Progress</th>' +
+      ['Contract', 'Website', 'Operations', 'Stock'].map(function (h) { return '<th style="text-align:center">' + h + '</th>'; }).join('') + '<th>Next step</th><th>Started</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+  }
+
+  function saveOnboarding(payload, el, msg) {
+    if (el) el.disabled = true;
+    return api('saveOnboarding', payload).then(function (res) {
+      var c = state.schoolCache[payload.school];
+      if (c) { c.onboarding = res; paintSchool(payload.school, c); }
+      state.ob = null;
+      if (parseRoute().name === 'onboarding') loadOnboarding();
+      if (msg) toast(msg);
+    }).catch(function (err) {
+      if (el) { el.disabled = false; if (el.type === 'checkbox') el.checked = !el.checked; }
+      if (err.code !== 'auth_expired') toast(err.message, true);
+    });
+  }
+
+  /* ---------------------------------------------------------------- */
   /* Command palette (Ctrl+K)                                         */
   /* ---------------------------------------------------------------- */
 
@@ -3183,6 +3263,7 @@
     if (can('inventory')) {
       items.push({ group: 'Go to', tag: icon('layers', 16), label: 'Inventory', sub: 'Stock by location', href: '#/inventory', raw: true });
       items.push({ group: 'Go to', tag: icon('spark', 16), label: 'Season board', sub: 'Delivery and collection progress', href: '#/season', raw: true });
+      if (can('onboarding')) items.push({ group: 'Go to', tag: icon('clip', 16), label: 'Onboarding', sub: 'New school checklists', href: '#/onboarding', raw: true });
       items.push({ group: 'Go to', tag: icon('layers', 16), label: 'Restock planner', sub: 'Inventory', href: '#/inventory?tab=restock', raw: true });
       items.push({ group: 'Go to', tag: icon('layers', 16), label: 'Shipments log', sub: 'Inventory', href: '#/inventory?tab=log', raw: true });
       if (can('inventory.edit')) items.push({ group: 'Actions', tag: icon('plus', 16), label: 'Log a shipment', sub: 'Inventory', action: 'log-shipment', raw: true });
@@ -3351,6 +3432,16 @@
     if (name === 'edit-product' && el) return openProductModal(state.inv.products.filter(function (x) { return x.id === el.getAttribute('data-id'); })[0]);
     if (name === 'export-ship') return exportShipmentsCsv();
     if (name === 'export-restock') return exportRestockCsv();
+    if (name === 'ob-start' && el) return saveOnboarding({ school: el.getAttribute('data-school'), item: '_start' }, el, 'Onboarding checklist started');
+    if (name === 'ob-start-pick') {
+      var obp = $('#ob-pick');
+      if (!obp || !obp.value) return toast('Pick a school first', true);
+      return saveOnboarding({ school: obp.value, item: '_start' }, el, 'Checklist started for ' + obp.value);
+    }
+    if (name === 'ob-stop' && el) {
+      if (!window.confirm('Stop tracking onboarding for this school? Its ticked items are cleared.')) return;
+      return saveOnboarding({ school: el.getAttribute('data-school'), item: '_start', remove: true }, el, 'Onboarding tracking stopped');
+    }
     if (name === 'sync-sales' && el) {
       el.disabled = true; el.textContent = 'Syncing...';
       toast('Reading WooCommerce orders. The first sync can take a few runs.');
@@ -3532,6 +3623,7 @@
     if (e.target.id === 'inv-rprod') { state.invRentalProduct = e.target.value; return paintInventory(); }
     if (e.target.id === 'rs-growth') { var gv = Math.max(-90, Math.min(300, Math.round(Number(e.target.value) || 0))); try { localStorage.setItem('pangia_growth', String(gv)); } catch (er) { /* private mode */ } return paintInventory(); }
     if (e.target.id === 'rs-product') { state.rsProduct = e.target.value; return paintInventory(); }
+    if (e.target.classList && e.target.classList.contains('ob-item')) return saveOnboarding({ school: e.target.getAttribute('data-school'), item: e.target.getAttribute('data-item'), done: e.target.checked }, e.target);
     if (e.target.id === 'rs-short') { state.rsShort = e.target.checked; return paintInventory(); }
     if (e.target.id === 'sh-type') {
       var sf = $('#shipment-form');

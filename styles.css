@@ -632,3 +632,15 @@ tr.grpstart td { border-top: 1px solid var(--border-strong, var(--border)); }
 .sprog i.good { background: #3F8F2E; } .sprog i.bad { background: #C2410C; }
 #season-body { display: flex; flex-direction: column; gap: 20px; }
 .rs-need { color: #C2410C; }
+
+/* Onboarding checklist */
+.obgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 24px; }
+.obcol { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.obcol .card-head { margin-bottom: 6px; }
+.obitem { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; font-size: 14px; border-top: 1px solid var(--border); cursor: pointer; }
+.obitem input { width: 16px; height: 16px; margin-top: 2px; flex: none; accent-color: #3F8F2E; cursor: pointer; }
+.obitem input:disabled { cursor: default; }
+.obitem .t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.obitem .chip { align-self: flex-start; }
+.obitem.done .t > span:first-child { color: var(--muted); }
+.ob-ok { color: #3F8F2E; font-weight: 600; }
