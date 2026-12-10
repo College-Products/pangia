@@ -486,7 +486,7 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
-      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(function (d) {
+      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
@@ -590,6 +590,23 @@
     }, function (err) {
       console.warn('Supabase locations failed', err.detail || err);
       toast('Map pins could not load from Supabase, so these are from Google Sheets.', true);
+      return data;
+    });
+  }
+
+  // Storage locations come from Supabase. The database leaves out rates and codes a role may not see.
+  function dbStorageCaps() { return isManager() ? 'all' : (state.data && state.data.caps) || []; }
+  function dbAppNames() { return ((state.data && state.data.schools) || []).filter(function (s) { return !s.fromDb; }).map(function (s) { return s.name; }); }
+  function withDbStorage(data) {
+    if (!useDb() || !data || !data.storage) return Promise.resolve(data);
+    var names = (data.schools || []).filter(function (s) { return !s.fromDb; }).map(function (s) { return s.name; });
+    var caps = data.user && data.user.role === 'Manager' ? 'all' : data.caps || [];
+    return PangiaDB.loadStorage(names, caps).then(function (list) {
+      data.storage = list;
+      return data;
+    }, function (err) {
+      console.warn('Supabase storage failed', err.detail || err);
+      toast('Storage could not load from Supabase, so this is from Google Sheets.', true);
       return data;
     });
   }
@@ -1022,13 +1039,23 @@
       res.contacts = (state.data.contacts || []).filter(function (ct) { return norm(ct.school) === norm(name); });
       if (res.contactHistory) res.contactHistory = [];
       applyDbSchool(name, res);
-      // Contract, contact and registered info history come from Supabase. Storage history stays in Sheets for now.
+      // Contract, contact, storage and registered info history come from Supabase.
       var work = [];
-      if (can('contract.docs') || can('contacts.edit')) {
-        work.push(PangiaDB.loadHistory(name, ['contract', 'contact']).then(function (h) {
+      var kinds = [];
+      if (can('contract.docs')) kinds.push('contract');
+      if (can('contacts.edit')) kinds.push('contact');
+      if (can('storage.edit')) kinds.push('storage');
+      if (kinds.length) {
+        work.push(PangiaDB.loadHistory(name, kinds).then(function (h) {
           if (can('contract.docs')) res.contractHistory = h.contract || [];
           if (can('contacts.edit')) res.contactHistory = h.contact || [];
+          if (can('storage.edit')) res.storageHistory = h.storage || [];
         }, function (err) { console.warn('Supabase history failed', err.detail || err); }));
+      }
+      if (can('storage')) {
+        work.push(PangiaDB.loadStorage(dbAppNames(), dbStorageCaps()).then(function (list) {
+          res.storage = list.filter(function (st) { return norm(st.school) === norm(name); });
+        }, function (err) { console.warn('Supabase storage failed', err.detail || err); }));
       }
       work.push(PangiaDB.loadRegistered(name).then(function (r) {
         res.registered = r.registered;
@@ -3890,11 +3917,13 @@
       if (!sp.company && !sp.address) { toast('Add the storage company or the address.', true); return; }
       var sbtn = form.querySelector('[type="submit"]');
       sbtn.disabled = true; sbtn.textContent = 'Saving...';
-      api('saveStorage', sp).then(function (res) {
+      var savingStorage = useDb() ? PangiaDB.saveStorage(sp, dbAppNames(), dbStorageCaps()) : api('saveStorage', sp);
+      savingStorage.then(function (res) {
         state.data.storage = res.storage;
         // On Supabase, keep its map pins, and reload the school page so it doesn't fall back to Sheets data.
         if (res.locations && !useDb()) state.data.locations = res.locations;
-        if (res.school) { if (useDb()) delete state.schoolCache[sp.school]; else state.schoolCache[sp.school] = res.school; }
+        if (useDb()) delete state.schoolCache[sp.school];
+        else if (res.school) state.schoolCache[sp.school] = res.school;
         closeModal();
         toast(!res.changed ? 'No changes to save.' : sp.id ? 'Storage saved. The change is in the history.' : 'Storage location added');
         renderRoute();

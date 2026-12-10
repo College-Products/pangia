@@ -434,7 +434,124 @@
     });
   }
 
+  /* ---- Storage locations (STORAGE_FIELDS in Code.gs) ---- */
+  // App keys to columns. Rate lives in storage_costs, codes in storage_access: the database only returns them to roles that may see them.
+  var ST_MAIN = { type: 'type', company: 'company', address: 'address', city: 'city', state: 'state', zip: 'zip', size: 'size',
+    unit: 'unit', contact: 'contact', website: 'website', notes: 'notes', status: 'status' };
+  var ST_COST = { rate: 'monthly_rate' };
+  var ST_ACCESS = { gate: 'gate_code', padlock: 'padlock', accountEmail: 'account_email', accountLogin: 'account_login' };
+  var ST_MAX = { type: 30, company: 160, address: 300, city: 80, state: 40, zip: 12, size: 80, rate: 20, unit: 80, gate: 60, padlock: 60,
+    contact: 160, website: 300, accountEmail: 200, accountLogin: 200, notes: 1000, status: 10 };
+  var ST_TYPES = ['Self storage', 'On campus', 'Semi parking', 'Yard', 'Warehouse', 'Other'];
+  var ST_SELECT = 'id, school_id, lat, lng, updated_at, ' + Object.keys(ST_MAIN).map(function (k) { return ST_MAIN[k]; }).join(', ') +
+    ', storage_costs(monthly_rate), storage_access(gate_code, padlock, account_email, account_login)';
+
+  function one(x) { return Array.isArray(x) ? x[0] || null : x || null; }
+  function str(v) { return v == null ? '' : String(v); }
+
+  function storageFromRow(row, name) {
+    var o = { id: row.id, school: name, status: row.status, lat: row.lat, lng: row.lng, updatedAt: row.updated_at || '' };
+    Object.keys(ST_MAIN).forEach(function (k) { o[k] = str(row[ST_MAIN[k]]); });
+    var cost = one(row.storage_costs), access = one(row.storage_access);
+    // A key the role may not see is left out, like storageFor_ does.
+    if (row.storage_costs !== undefined && rowsAllowed.cost) o.rate = cost ? str(cost.monthly_rate) : '';
+    if (row.storage_access !== undefined && rowsAllowed.access) {
+      Object.keys(ST_ACCESS).forEach(function (k) { o[k] = access ? str(access[ST_ACCESS[k]]) : ''; });
+    }
+    return o;
+  }
+  // Which side tables this person may read. Set by loadStorage from their caps.
+  var rowsAllowed = { cost: false, access: false };
+
+  /** Resolves to the storage locations this person can see. caps: the app's caps list (or 'all' for Managers). */
+  function loadStorage(appNames, caps) {
+    appNames = appNames || [];
+    var all = caps === 'all';
+    rowsAllowed = { cost: all || (caps || []).indexOf('storage.cost') !== -1, access: all || (caps || []).indexOf('storage.access') !== -1 };
+    return loadSchools().then(function (schools) {
+      var byId = {};
+      schools.list.forEach(function (s) { byId[s.id] = appName(s, appNames); });
+      return db().from('storage_locations').select(ST_SELECT).order('created_at').then(function (res) {
+        if (res.error) throw fail(res.error);
+        return res.data.filter(function (r) { return byId[r.school_id]; }).map(function (r) { return storageFromRow(r, byId[r.school_id]); });
+      });
+    });
+  }
+
+  function geocode(parts) {
+    var address = parts.filter(Boolean).join(', ');
+    if (address.length < 5) return Promise.resolve(null);
+    return db().functions.invoke('geocode', { body: { address: address } }).then(function (r) {
+      return r.data && typeof r.data.lat === 'number' ? r.data : null;
+    }, function () { return null; });
+  }
+
+  /** On-Field and Managers. Resolves to { changed, storage } like apiSaveStorage_. */
+  function saveStorage(sp, appNames, caps) {
+    var next = {};
+    Object.keys(ST_MAX).forEach(function (k) {
+      next[k] = String(sp[k] == null ? '' : sp[k]).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, ST_MAX[k]);
+    });
+    if (ST_TYPES.indexOf(next.type) === -1) next.type = 'Other';
+    next.status = next.status === 'Closed' ? 'Closed' : 'Active';
+    if (!next.company && !next.address) return Promise.reject(new Error('Add the storage company or the address.'));
+    if (next.website && !/^https:\/\//i.test(next.website)) {
+      next.website = /^[a-z0-9.-]+\.[a-z]{2,}/i.test(next.website.replace(/^http:\/\//i, '')) ? 'https://' + next.website.replace(/^http:\/\//i, '') : '';
+    }
+    var id = String(sp.id || '').trim();
+
+    return Promise.all([loadSchools(), db().auth.getUser(),
+      id ? db().from('storage_locations').select(ST_SELECT).eq('id', id).maybeSingle() : Promise.resolve({ data: null })
+    ]).then(function (r) {
+      var schoolId = schoolIdFor(sp.school, r[0]);
+      if (!schoolId) throw new Error('That school is not in the Supabase directory yet.');
+      if (r[2].error) throw fail(r[2].error);
+      if (id && !r[2].data) throw new Error('That storage location was not found. Reload and try again.');
+      var cur = r[2].data ? storageFromRow(r[2].data, '') : null;
+      var uid = r[1].data && r[1].data.user ? r[1].data.user.id : null;
+
+      var changed = 0, geoNeeded = !cur;
+      if (cur) {
+        if (r[2].data.school_id !== schoolId) changed++;
+        Object.keys(ST_MAX).forEach(function (k) {
+          if (cur[k] === undefined || cur[k] === next[k]) return;
+          changed++;
+          if (['address', 'city', 'state', 'zip'].indexOf(k) !== -1) geoNeeded = true;
+        });
+        if (!changed) return { changed: 0 };
+      }
+
+      var row = { school_id: schoolId, updated_by: uid };
+      Object.keys(ST_MAIN).forEach(function (k) { row[ST_MAIN[k]] = next[k] || (k === 'type' ? 'Other' : k === 'status' ? 'Active' : null); });
+      return (geoNeeded ? geocode([next.address, next.city, next.state, next.zip]) : Promise.resolve(undefined)).then(function (ll) {
+        if (ll !== undefined) { row.lat = ll ? ll.lat : null; row.lng = ll ? ll.lng : null; }
+        var write = id
+          ? db().from('storage_locations').update(row).eq('id', id).select('id')
+          : db().from('storage_locations').insert(row).select('id');
+        return write.then(function (res) {
+          if (res.error || !res.data || !res.data.length) throw fail(res.error, 'Your role cannot add or edit storage locations.');
+          var sid = res.data[0].id;
+          var cost = { storage_id: sid }, access = { storage_id: sid };
+          Object.keys(ST_COST).forEach(function (k) { cost[ST_COST[k]] = next[k] || null; });
+          Object.keys(ST_ACCESS).forEach(function (k) { access[ST_ACCESS[k]] = next[k] || null; });
+          var side = [];
+          if (!cur || cur.rate !== next.rate) side.push(db().from('storage_costs').upsert(cost));
+          var accessChanged = !cur || Object.keys(ST_ACCESS).some(function (k) { return cur[k] !== next[k]; });
+          if (accessChanged) side.push(db().from('storage_access').upsert(access));
+          return Promise.all(side).then(function (out) {
+            out.forEach(function (o) { if (o.error) throw fail(o.error); });
+            return { changed: cur ? changed : 1 };
+          });
+        });
+      });
+    }).then(function (res) {
+      return loadStorage(appNames, caps).then(function (list) { res.storage = list; return res; });
+    });
+  }
+
   window.PangiaDB = {
+    loadStorage: loadStorage,
+    saveStorage: saveStorage,
     loadLocations: loadLocations,
     loadRegistered: loadRegistered,
     saveRegistered: saveRegistered,
