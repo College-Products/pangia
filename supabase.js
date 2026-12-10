@@ -339,7 +339,80 @@
     });
   }
 
+  /* ---- Registered info (what the school keeps up to date) ---- */
+  // App field keys (REG_FIELDS in Code.gs) to database columns.
+  var REG_COLUMNS = {
+    office: 'office_name', contact: 'primary_contact', title: 'title', email: 'email', phone: 'phone',
+    address: 'mailing_address', moveIn: 'fall_move_in', moveOut: 'spring_move_out', notes: 'notes'
+  };
+  var REG_MAX = { office: 200, contact: 120, title: 120, email: 200, phone: 40, address: 400, moveIn: 10, moveOut: 10, notes: 1500 };
+
+  function regFromRow(row) {
+    if (!row) return null;
+    var out = {};
+    Object.keys(REG_COLUMNS).forEach(function (k) { out[k] = row[REG_COLUMNS[k]] == null ? '' : String(row[REG_COLUMNS[k]]); });
+    out.updatedAt = row.updated_at || '';
+    out.updatedBy = '';
+    return out;
+  }
+
+  /** Resolves to { registered, history } for one school. */
+  function loadRegistered(name) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(name, schools);
+      if (!id) return { registered: null, history: [] };
+      return Promise.all([
+        db().from('school_registered_info').select('*').eq('school_id', id).maybeSingle(),
+        loadHistory(name, ['reg'])
+      ]).then(function (r) {
+        if (r[0].error) throw fail(r[0].error);
+        return { registered: regFromRow(r[0].data), history: r[1].reg || [] };
+      });
+    });
+  }
+
+  /** Managers and that school's School Admins (the database enforces it). Resolves to { registered, history, changed }. */
+  function saveRegistered(name, values) {
+    var clean = {};
+    try {
+      Object.keys(REG_COLUMNS).forEach(function (k) {
+        var v = String(values[k] == null ? '' : values[k]).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, REG_MAX[k]);
+        if (v && k === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) throw new Error('Please enter a valid email address.');
+        if (v && (k === 'moveIn' || k === 'moveOut') && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error((k === 'moveIn' ? 'Fall move-in' : 'Spring move-out') + ' must be a date.');
+        clean[k] = v;
+      });
+    } catch (e) { return Promise.reject(e); }
+
+    return Promise.all([loadSchools(), loadRegistered(name), db().auth.getUser()]).then(function (r) {
+      var id = schoolIdFor(name, r[0]);
+      if (!id) throw new Error('That school is not in the Supabase directory yet.');
+      var cur = r[1].registered || {};
+      var changed = Object.keys(REG_COLUMNS).filter(function (k) { return (cur[k] || '') !== clean[k]; }).length;
+      if (!changed) return { registered: r[1].registered, history: r[1].history, changed: 0 };
+      var row = { school_id: id, updated_by: r[2].data && r[2].data.user ? r[2].data.user.id : null };
+      Object.keys(REG_COLUMNS).forEach(function (k) { row[REG_COLUMNS[k]] = clean[k] || null; });
+      return db().from('school_registered_info').upsert(row).select('school_id').then(function (res) {
+        if (res.error || !res.data || !res.data.length) throw fail(res.error, 'You can only edit your own school.');
+        return loadRegistered(name).then(function (fresh) { fresh.changed = changed; return fresh; });
+      });
+    });
+  }
+
+  /** Undoes one registered-info change. Resolves to { registered, history }. */
+  function undoRegistered(historyId, name) {
+    return db().rpc('undo_registered_change', { p_history_id: historyId }).then(function (res) {
+      if (res.error) {
+        var err = new Error(res.error.message || 'That change could not be undone.');
+        throw err;
+      }
+      return loadRegistered(name);
+    });
+  }
+
   window.PangiaDB = {
+    loadRegistered: loadRegistered,
+    saveRegistered: saveRegistered,
+    undoRegistered: undoRegistered,
     loadHistory: loadHistory,
     enabled: enabled,
     googleNonce: googleNonce,

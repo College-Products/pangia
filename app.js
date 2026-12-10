@@ -486,7 +486,7 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
-      return withDbContacts(data).then(withDbContracts).then(function (d) {
+      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
@@ -559,6 +559,20 @@
     }, function (err) {
       console.warn('Supabase contracts failed', err.detail || err);
       toast('Contracts could not load from Supabase, so these are from Google Sheets.', true);
+      return data;
+    });
+  }
+
+  // A School Admin's home shows their school's registered info and its history.
+  function withDbRegistered(data) {
+    if (!useDb() || !data || !data.user || data.user.role !== 'School Admin' || !data.schools || !data.schools[0]) return Promise.resolve(data);
+    return PangiaDB.loadRegistered(data.schools[0].name).then(function (r) {
+      data.registered = r.registered;
+      data.history = r.history;
+      return data;
+    }, function (err) {
+      console.warn('Supabase registered info failed', err.detail || err);
+      toast('Registered info could not load from Supabase, so this is from Google Sheets.', true);
       return data;
     });
   }
@@ -991,13 +1005,19 @@
       res.contacts = (state.data.contacts || []).filter(function (ct) { return norm(ct.school) === norm(name); });
       if (res.contactHistory) res.contactHistory = [];
       applyDbSchool(name, res);
-      // Contract and contact history now come from Supabase. Registered info and storage history stay in Sheets for now.
-      if (!can('contract.docs') && !can('contacts.edit')) return res;
-      return PangiaDB.loadHistory(name, ['contract', 'contact']).then(function (h) {
-        if (can('contract.docs')) res.contractHistory = h.contract || [];
-        if (can('contacts.edit')) res.contactHistory = h.contact || [];
-        return res;
-      }, function (err) { console.warn('Supabase history failed', err.detail || err); return res; });
+      // Contract, contact and registered info history come from Supabase. Storage history stays in Sheets for now.
+      var work = [];
+      if (can('contract.docs') || can('contacts.edit')) {
+        work.push(PangiaDB.loadHistory(name, ['contract', 'contact']).then(function (h) {
+          if (can('contract.docs')) res.contractHistory = h.contract || [];
+          if (can('contacts.edit')) res.contactHistory = h.contact || [];
+        }, function (err) { console.warn('Supabase history failed', err.detail || err); }));
+      }
+      work.push(PangiaDB.loadRegistered(name).then(function (r) {
+        res.registered = r.registered;
+        if (isManager() || role() === 'School Admin') res.history = r.history;
+      }, function (err) { console.warn('Supabase registered info failed', err.detail || err); }));
+      return Promise.all(work).then(function () { return res; });
     }).then(function (res) {
       state.schoolCache[name] = res;
       paintSchool(name, res);
@@ -1180,7 +1200,7 @@
       var change = h.oldValue || h.newValue ?
         '<span>' + (h.oldValue ? '<s>' + esc(h.oldValue) + '</s> to ' : 'Set to ') + esc(h.newValue || '(blank)') + '</span>' : '';
       return '<div class="hist' + (i === 0 ? ' latest' : '') + '"><span class="dot" aria-hidden="true"></span><div class="t"><b>' + esc(h.field) + ' changed</b>' + change +
-        '<span>' + esc(h.by) + ' · ' + esc(relTime(h.at)) + (h.undone ? ' · Undone' : ' · College Products notified') + '</span></div>' +
+        '<span>' + esc(h.by) + ' · ' + esc(relTime(h.at)) + (h.undone ? ' · Undone' : useDb() ? '' : ' · College Products notified') + '</span></div>' +
         (undoable && !h.undone ? '<button type="button" class="btn sm" data-action="undo" data-id="' + esc(h.id) + '">Undo</button>' : '') + '</div>';
     }).join('');
   }
@@ -3611,7 +3631,10 @@
     }
     if (name === 'undo' && el) {
       el.disabled = true;
-      return api('undoChange', { id: el.getAttribute('data-id') }).then(function (res) {
+      var undoing = useDb()
+        ? PangiaDB.undoRegistered(el.getAttribute('data-id'), regSchoolName())
+        : api('undoChange', { id: el.getAttribute('data-id') });
+      return undoing.then(function (res) {
         applyRegResult(res);
         toast('Change undone');
       }).catch(function (err) {
@@ -3619,6 +3642,13 @@
         if (err.code !== 'auth_expired') toast(err.message, true);
       });
     }
+  }
+
+  // The school whose registered info is on screen: a School Admin's own school, or the open school page.
+  function regSchoolName() {
+    if (role() === 'School Admin') return state.data && state.data.schools && state.data.schools[0] ? state.data.schools[0].name : '';
+    var route = parseRoute();
+    return route.name === 'school' ? route.school : '';
   }
 
   function applyRegResult(res) {
@@ -3890,9 +3920,13 @@
       if (values.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) { toast('Please enter a valid email address.', true); return; }
       var btn = form.querySelector('[type="submit"]');
       btn.disabled = true; btn.textContent = 'Saving...';
-      api('saveRegisteredInfo', { school: form.getAttribute('data-school'), values: values }).then(function (res) {
+      var savingReg = useDb()
+        ? PangiaDB.saveRegistered(form.getAttribute('data-school'), values)
+        : api('saveRegisteredInfo', { school: form.getAttribute('data-school'), values: values });
+      savingReg.then(function (res) {
         applyRegResult(res);
-        toast(res.changed ? 'Saved. College Products has been notified.' : 'No changes to save.');
+        // Email alerts to Managers still come from Apps Script, so the Supabase version doesn't promise one yet.
+        toast(!res.changed ? 'No changes to save.' : useDb() ? 'Saved. The change is in the history.' : 'Saved. College Products has been notified.');
       }).catch(function (err) {
         btn.disabled = false; btn.textContent = 'Save changes';
         if (err.code !== 'auth_expired') toast(err.message, true);
