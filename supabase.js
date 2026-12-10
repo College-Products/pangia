@@ -409,7 +409,33 @@
     });
   }
 
+  /* ---- Map pins: one per school program (the Locations tab) ---- */
+  var PROGRAM_NAMES = { rental: 'Rental', lease: 'Lease', purchase: 'Purchase' };
+
+  /** Resolves to the pins this person can see, named as the app names the schools. */
+  function loadLocations(appNames) {
+    appNames = appNames || [];
+    return loadSchools().then(function (schools) {
+      var byId = {};
+      schools.list.forEach(function (s) { byId[s.id] = appName(s, appNames); });
+      return db().from('school_programs')
+        .select('school_id, program, address, city, state, zip, lat, lng')
+        .not('lat', 'is', null).not('lng', 'is', null)
+        .then(function (res) {
+          if (res.error) throw fail(res.error);
+          return res.data.filter(function (p) { return byId[p.school_id]; }).map(function (p) {
+            return {
+              school: byId[p.school_id], program: PROGRAM_NAMES[p.program] || p.program,
+              address: p.address || '', city: p.city || '', state: p.state || '', zip: p.zip || '',
+              lat: p.lat, lng: p.lng
+            };
+          });
+        });
+    });
+  }
+
   window.PangiaDB = {
+    loadLocations: loadLocations,
     loadRegistered: loadRegistered,
     saveRegistered: saveRegistered,
     undoRegistered: undoRegistered,

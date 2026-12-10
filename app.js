@@ -486,7 +486,7 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
-      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(function (d) {
+      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
@@ -573,6 +573,23 @@
     }, function (err) {
       console.warn('Supabase registered info failed', err.detail || err);
       toast('Registered info could not load from Supabase, so this is from Google Sheets.', true);
+      return data;
+    });
+  }
+
+  // Map pins come from Supabase. The database only returns schools this person can see.
+  function withDbLocations(data) {
+    if (!useDb() || !data || !data.locations) return Promise.resolve(data);
+    var names = (data.schools || []).filter(function (s) { return !s.fromDb; }).map(function (s) { return s.name; });
+    var inPangia = {};
+    names.forEach(function (n) { inPangia[norm(n)] = true; });
+    (data.locations || []).forEach(function (l) { if (l.inPangia) inPangia[norm(l.school)] = true; });
+    return PangiaDB.loadLocations(names).then(function (locs) {
+      data.locations = locs.map(function (l) { l.inPangia = !!inPangia[norm(l.school)]; return l; });
+      return data;
+    }, function (err) {
+      console.warn('Supabase locations failed', err.detail || err);
+      toast('Map pins could not load from Supabase, so these are from Google Sheets.', true);
       return data;
     });
   }
@@ -3875,8 +3892,9 @@
       sbtn.disabled = true; sbtn.textContent = 'Saving...';
       api('saveStorage', sp).then(function (res) {
         state.data.storage = res.storage;
-        if (res.locations) state.data.locations = res.locations;
-        if (res.school) state.schoolCache[sp.school] = res.school;
+        // On Supabase, keep its map pins, and reload the school page so it doesn't fall back to Sheets data.
+        if (res.locations && !useDb()) state.data.locations = res.locations;
+        if (res.school) { if (useDb()) delete state.schoolCache[sp.school]; else state.schoolCache[sp.school] = res.school; }
         closeModal();
         toast(!res.changed ? 'No changes to save.' : sp.id ? 'Storage saved. The change is in the history.' : 'Storage location added');
         renderRoute();
