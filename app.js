@@ -987,11 +987,18 @@
     var cached = state.schoolCache[name];
     if (cached) { paintSchool(name, cached); }
     api('school', { name: name }).then(function (res) {
-      if (useDb() && state.data) {
-        res.contacts = (state.data.contacts || []).filter(function (ct) { return norm(ct.school) === norm(name); });
-        if (res.contactHistory) res.contactHistory = [];
-        applyDbSchool(name, res);
-      }
+      if (!useDb() || !state.data) return res;
+      res.contacts = (state.data.contacts || []).filter(function (ct) { return norm(ct.school) === norm(name); });
+      if (res.contactHistory) res.contactHistory = [];
+      applyDbSchool(name, res);
+      // Contract and contact history now come from Supabase. Registered info and storage history stay in Sheets for now.
+      if (!can('contract.docs') && !can('contacts.edit')) return res;
+      return PangiaDB.loadHistory(name, ['contract', 'contact']).then(function (h) {
+        if (can('contract.docs')) res.contractHistory = h.contract || [];
+        if (can('contacts.edit')) res.contactHistory = h.contact || [];
+        return res;
+      }, function (err) { console.warn('Supabase history failed', err.detail || err); return res; });
+    }).then(function (res) {
       state.schoolCache[name] = res;
       paintSchool(name, res);
     }).catch(function (err) {
@@ -3902,7 +3909,7 @@
         PangiaDB.updateContract(payload).then(function (r) {
           return withDbContracts(state.data).then(function () {
             delete state.schoolCache[payload.school];
-            toast(r.changed ? 'Contract saved.' : 'No changes to save.');
+            toast(r.changed ? 'Contract saved. The change is in the history.' : 'No changes to save.');
             renderRoute();
           });
         }).catch(function (err) {

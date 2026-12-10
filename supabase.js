@@ -309,7 +309,38 @@
     });
   }
 
+  /* ---- Change history ---- */
+  var HISTORY_LIMITS = { reg: 20, contract: 30, contact: 15, storage: 15 };
+
+  /** History for one school, in the shape readHistory_ returns. Rows the person may not see are left out by the database. */
+  function loadHistory(name, kinds) {
+    kinds = kinds || ['contract', 'contact'];
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(name, schools);
+      if (!id) return {};
+      return db().from('change_history')
+        .select('id, at, kind, field_label, subject, old_value, new_value, actor_name, undone')
+        .eq('school_id', id).in('kind', kinds).order('at', { ascending: false }).limit(200)
+        .then(function (res) {
+          if (res.error) throw fail(res.error);
+          var out = {};
+          kinds.forEach(function (k) { out[k] = []; });
+          res.data.forEach(function (h) {
+            var list = out[h.kind];
+            if (!list || list.length >= HISTORY_LIMITS[h.kind]) return;
+            list.push({
+              id: h.id, at: h.at,
+              field: h.field_label + ((h.kind === 'contact' || h.kind === 'storage') && h.subject ? ' for ' + h.subject : ''),
+              oldValue: h.old_value || '', newValue: h.new_value || '', by: h.actor_name || '', undone: !!h.undone
+            });
+          });
+          return out;
+        });
+    });
+  }
+
   window.PangiaDB = {
+    loadHistory: loadHistory,
     enabled: enabled,
     googleNonce: googleNonce,
     signIn: signIn,
