@@ -313,15 +313,25 @@
     setTimeout(function () { waitForGsi(cb, (tries || 0) + 1); }, 100);
   }
 
+  // Supabase is switched on in config.js (USE_SUPABASE). Areas move over one at a time.
+  function useDb() { return !!(window.PangiaDB && window.PangiaDB.enabled()); }
+
   var gsiReady = false;
   function initGsi() {
-    google.accounts.id.initialize({
+    if (useDb()) { PangiaDB.googleNonce().then(initGsiWith, function () { initGsiWith(null); }); return; }
+    initGsiWith(null);
+  }
+
+  function initGsiWith(nonce) {
+    var opts = {
       client_id: CFG.CLIENT_ID,
       callback: onCredential,
       auto_select: true,
       cancel_on_tap_outside: false,
       itp_support: true
-    });
+    };
+    if (nonce) opts.nonce = nonce;
+    google.accounts.id.initialize(opts);
     gsiReady = true;
     if (!state.token) showGsiButton(true);
   }
@@ -340,6 +350,11 @@
     if (!resp || !resp.credential) return;
     state.token = resp.credential;
     try { sessionStorage.setItem('pangia_token', resp.credential); } catch (e) { /* ignore */ }
+    if (useDb()) {
+      showSplash();
+      PangiaDB.signIn(resp.credential).then(boot, function (err) { renderError(err.message); });
+      return;
+    }
     boot();
   }
 
@@ -355,6 +370,7 @@
     state.schoolCache = {};
     try { sessionStorage.removeItem('pangia_token'); } catch (e) { /* ignore */ }
     if (gsiReady) google.accounts.id.disableAutoSelect();
+    if (useDb()) PangiaDB.signOut();
     closePalette();
     renderSignIn();
     toast('So long, and thanks for all the fish.');
@@ -464,14 +480,35 @@
 
   function boot() {
     showSplash();
-    api('bootstrap').then(function (data) {
-      state.data = data;
-      state.schoolCache = {};
-      renderRoute();
+    var ready = useDb() ? PangiaDB.hasSession() : Promise.resolve(true);
+    ready.then(function (ok) {
+      if (!ok) { sessionExpired(); return null; }
+      return api('bootstrap');
+    }).then(function (data) {
+      if (!data) return null;
+      return withDbContacts(data).then(function (d) {
+        state.data = d;
+        state.schoolCache = {};
+        renderRoute();
+      });
     }).catch(function (err) {
       if (err.code === 'not_authorized') renderNoAccess(err.email);
       else if (err.code !== 'auth_expired') renderError(err.message);
     });
+  }
+
+  // Contacts come from Supabase when it is switched on. If that fails, the Apps Script list stays.
+  function withDbContacts(data) {
+    if (!useDb()) return Promise.resolve(data);
+    var caps = data.caps || [];
+    var mgr = data.user && data.user.role === 'Manager';
+    var names = (data.schools || []).map(function (s) { return s.name; });
+    return PangiaDB.loadContacts(names, { edit: mgr || caps.indexOf('contacts.edit') !== -1, review: mgr || caps.indexOf('contacts.review') !== -1 })
+      .then(function (list) { data.contacts = list; return data; }, function (err) {
+        console.warn('Supabase contacts failed', err.detail || err);
+        toast('Contacts could not load from Supabase, so these are from Google Sheets.', true);
+        return data;
+      });
   }
 
   /* ---------------------------------------------------------------- */
@@ -887,6 +924,10 @@
     var cached = state.schoolCache[name];
     if (cached) { paintSchool(name, cached); }
     api('school', { name: name }).then(function (res) {
+      if (useDb() && state.data) {
+        res.contacts = (state.data.contacts || []).filter(function (ct) { return norm(ct.school) === norm(name); });
+        if (res.contactHistory) res.contactHistory = [];
+      }
       state.schoolCache[name] = res;
       paintSchool(name, res);
     }).catch(function (err) {
@@ -3746,9 +3787,13 @@
       if (!cp.email && !cp.phone) { toast('Add an email or a phone number.', true); return; }
       var mb = form.querySelector('[type="submit"]');
       mb.disabled = true; mb.textContent = 'Saving...';
-      api('saveContact', cp).then(function (res) {
-        state.data.contacts = res.contacts;
+      var savingContact = useDb()
+        ? PangiaDB.saveContact(cp).then(function (r) { return withDbContacts(state.data).then(function () { return { changed: r.changed }; }); })
+        : api('saveContact', cp);
+      savingContact.then(function (res) {
+        if (res.contacts) state.data.contacts = res.contacts;
         if (res.school) state.schoolCache[cp.school] = res.school;
+        else delete state.schoolCache[cp.school];
         closeModal();
         toast(!res.changed ? 'No changes to save.' : cp.id ? 'Contact saved. The change is in the history.' : 'Contact added');
         renderRoute();
