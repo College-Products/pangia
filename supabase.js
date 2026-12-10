@@ -183,6 +183,132 @@
     });
   }
 
+  /* ---- Contracts ---- */
+  var RENEWAL_WINDOW_DAYS = 90;
+
+  // Same rules as contractStatus_ in Code.gs.
+  function contractStatus(start, end) {
+    if (!end) return null;
+    var today = new Date(); today.setHours(0, 0, 0, 0);
+    var e = new Date(end + 'T00:00:00');
+    var daysLeft = Math.round((e - today) / 86400000);
+    if (start && today < new Date(start + 'T00:00:00')) return { status: 'Pending', daysLeft: daysLeft };
+    if (today > e) return { status: 'Expired', daysLeft: daysLeft };
+    return { status: daysLeft <= RENEWAL_WINDOW_DAYS ? 'Renewing soon' : 'Active', daysLeft: daysLeft };
+  }
+
+  function one(v) { return Array.isArray(v) ? v[0] : v; }
+
+  /**
+   * Every contract period and signed document the person may see, grouped by the app's school names.
+   * Resolves to { periods: {name: [...]}, docs: {name: [...]}, current: {name: contract}, dbOnly: [names] }.
+   */
+  function loadContracts(appNames) {
+    appNames = appNames || [];
+    return loadSchools().then(function (schools) {
+      var byId = {};
+      schools.list.forEach(function (s) { byId[s.id] = appName(s, appNames); });
+      return Promise.all([
+        db().from('contracts').select('id, school_id, start_date, end_date, contract_type, contract_details(pdf_url, note)'),
+        db().from('contract_documents').select('school_id, title, kind, doc_type, url, signed')
+      ]).then(function (r) {
+        if (r[0].error) throw fail(r[0].error);
+        var out = { periods: {}, docs: {}, current: {}, dbOnly: [] };
+        r[0].data.forEach(function (c) {
+          var name = byId[c.school_id]; if (!name) return;
+          var d = one(c.contract_details) || {};
+          var st = contractStatus(c.start_date, c.end_date);
+          var row = {
+            id: c.id, row: c.id, start: c.start_date || '', end: c.end_date || '', type: c.contract_type || '',
+            pdf: d.pdf_url || '', note: d.note || '', status: st ? st.status : 'Incomplete', daysLeft: st ? st.daysLeft : null
+          };
+          (out.periods[name] = out.periods[name] || []).push(row);
+        });
+        Object.keys(out.periods).forEach(function (name) {
+          var list = out.periods[name].sort(function (a, b) { return String(b.end).localeCompare(String(a.end)); });
+          // One record per school, like readContracts_: the current contract if there is one, otherwise the latest.
+          var live = function (s) { return s === 'Active' || s === 'Renewing soon'; };
+          var pick = null;
+          list.forEach(function (c) {
+            if (c.status === 'Incomplete') return;
+            if (!pick) { pick = c; return; }
+            if (live(c.status) && !live(pick.status)) { pick = c; return; }
+            if (live(c.status) === live(pick.status) && c.end > pick.end) pick = c;
+          });
+          if (pick) out.current[name] = { school: name, status: pick.status, daysLeft: pick.daysLeft, start: pick.start, end: pick.end, pdf: pick.pdf, type: pick.type, note: pick.note };
+          if (appNames.indexOf(name) === -1) out.dbOnly.push(name);
+        });
+        if (!r[1].error) {
+          r[1].data.forEach(function (d) {
+            var name = byId[d.school_id]; if (!name || !/^https:\/\//i.test(d.url || '')) return;
+            (out.docs[name] = out.docs[name] || []).push({ title: d.title || '', kind: d.kind || '', type: d.doc_type || '', url: d.url, signed: !!d.signed });
+          });
+          Object.keys(out.docs).forEach(function (n) { out.docs[n].sort(function (a, b) { return b.title.localeCompare(a.title); }); });
+        }
+        return out;
+      });
+    });
+  }
+
+  function cleanContract(p) {
+    var isDate = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || ''); };
+    if (!isDate(p.start) || !isDate(p.end)) throw new Error('Start and end dates are required.');
+    if (p.end < p.start) throw new Error('The end date must be after the start date.');
+    var pdf = String(p.pdf || '').trim().slice(0, 500);
+    if (pdf && !/^https:\/\//i.test(pdf)) throw new Error('The PDF link must start with https://');
+    return { start_date: p.start, end_date: p.end, contract_type: p.type === 'Lease' ? 'Lease' : 'Rental', pdf_url: pdf || null };
+  }
+
+  function saveDetails(contractId, pdf, note) {
+    return db().from('contract_details').upsert({ contract_id: contractId, pdf_url: pdf, note: note }).then(function (res) {
+      if (res.error) throw fail(res.error, 'The PDF link or note could not be saved.');
+    });
+  }
+
+  /** Managers only (the database enforces it). Creates the school too if it is new. */
+  function addContract(p) {
+    var c;
+    try { c = cleanContract(p); } catch (e) { return Promise.reject(e); }
+    var name = String(p.school || '').trim().slice(0, 200);
+    if (name.length < 3) return Promise.reject(new Error('Enter the school name.'));
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(name, schools);
+      if (id) return id;
+      return db().from('schools').insert({ name: name, name_key: norm(name), partner_status: 'Active' }).select('id').single().then(function (res) {
+        if (res.error) throw fail(res.error, 'The new school could not be added. Only Managers can add schools.');
+        schoolsCache = null;
+        return res.data.id;
+      });
+    }).then(function (schoolId) {
+      return db().from('contracts').insert({ school_id: schoolId, start_date: c.start_date, end_date: c.end_date, contract_type: c.contract_type }).select('id').single();
+    }).then(function (res) {
+      if (res.error) throw fail(res.error, 'The contract could not be saved. Only Managers can add contracts.');
+      return saveDetails(res.data.id, c.pdf_url, 'Added in Pangia');
+    });
+  }
+
+  /** Managers only. Resolves to { changed: true|false }. */
+  function updateContract(p) {
+    var c;
+    try { c = cleanContract(p); } catch (e) { return Promise.reject(e); }
+    var note = String(p.note || '').trim().slice(0, 300) || null;
+    return db().from('contracts').select('start_date, end_date, contract_type, contract_details(pdf_url, note)').eq('id', p.id).maybeSingle().then(function (cur) {
+      if (cur.error) throw fail(cur.error);
+      if (!cur.data) throw new Error('That contract was not found. Reload and try again.');
+      var d = one(cur.data.contract_details) || {};
+      var datesChanged = cur.data.start_date !== c.start_date || cur.data.end_date !== c.end_date || cur.data.contract_type !== c.contract_type;
+      var detailsChanged = (d.pdf_url || null) !== c.pdf_url || (d.note || null) !== note;
+      var work = [];
+      if (datesChanged) {
+        work.push(db().from('contracts').update({ start_date: c.start_date, end_date: c.end_date, contract_type: c.contract_type }).eq('id', p.id).select('id').then(function (res) {
+          if (res.error || !res.data || !res.data.length) throw fail(res.error, 'The contract could not be saved. Only Managers can edit contracts.');
+        }));
+      }
+      if (detailsChanged) work.push(saveDetails(p.id, c.pdf_url, note));
+      return Promise.all(work).then(function () { return { changed: datesChanged || detailsChanged }; });
+    });
+  }
+
   window.PangiaDB = {
     enabled: enabled,
     googleNonce: googleNonce,
@@ -190,6 +316,9 @@
     hasSession: hasSession,
     signOut: signOut,
     loadContacts: loadContacts,
-    saveContact: saveContact
+    saveContact: saveContact,
+    loadContracts: loadContracts,
+    addContract: addContract,
+    updateContract: updateContract
   };
 })();

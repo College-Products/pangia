@@ -486,7 +486,7 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
-      return withDbContacts(data).then(function (d) {
+      return withDbContacts(data).then(withDbContracts).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
@@ -509,6 +509,69 @@
         toast('Contacts could not load from Supabase, so these are from Google Sheets.', true);
         return data;
       });
+  }
+
+  // Same scoring as health_() in Code.gs: contract 40 + stock coverage 40 + open CM tasks 20.
+  function healthOf(s) {
+    var cs = s.contract ? s.contract.status : null;
+    var cp = cs === 'Active' ? 40 : cs === 'Renewing soon' ? 28 : cs === 'Pending' ? 24 : cs === 'Expired' ? 0 : 20;
+    var sp = 20;
+    if (s.ordered && s.inStock != null) sp = Math.round(Math.min(s.inStock / s.ordered, 1) * 40);
+    else if (s.ordered === 0 && s.inStock != null) sp = 40;
+    var tp = Math.max(0, 20 - (s.openTasks || 0) * 3);
+    return { score: cp + sp + tp, contract: cp, stock: sp, tasks: tp };
+  }
+
+  // Contracts come from Supabase when it is switched on. School Admins don't see contracts.
+  function withDbContracts(data) {
+    if (!useDb() || !data || !data.user || data.user.role === 'School Admin') return Promise.resolve(data);
+    data.schools = (data.schools || []).filter(function (s) { return !s.fromDb; });
+    var names = data.schools.map(function (s) { return s.name; });
+    var mgr = data.user.role === 'Manager';
+    var caps = data.caps || [];
+    var has = function (c) { return mgr || caps.indexOf(c) !== -1; };
+    function shape(c) {
+      if (!c) return null;
+      var o = { status: c.status, daysLeft: c.daysLeft, end: c.end, type: c.type };
+      if (has('contract.dates')) o.start = c.start;
+      if (has('contract.docs')) { o.pdf = c.pdf; o.note = c.note; }
+      if (mgr) o.school = c.school;
+      return o;
+    }
+    return PangiaDB.loadContracts(names).then(function (ct) {
+      data.schools.forEach(function (s) {
+        s.contract = shape(ct.current[s.name]);
+        if (s.health) s.health = healthOf(s);
+      });
+      // Schools with a contract in Supabase but not in the Apps Script directory yet (for example a new lease).
+      if (data.user.role !== 'Campus Manager') {
+        ct.dbOnly.forEach(function (name) {
+          if (!ct.current[name]) return;
+          var s = { name: name, key: norm(name), contractOnly: true, fromDb: true, cmLogUrl: '', deliveryLogUrl: '', collectionLogUrl: '',
+            openTasks: null, products: [], ordered: null, inStock: null, stockStatus: null, contract: shape(ct.current[name]) };
+          s.health = healthOf(s);
+          data.schools.push(s);
+        });
+        data.schools.sort(function (a, b) { return a.name.localeCompare(b.name); });
+      }
+      state.dbContracts = ct;
+      return data;
+    }, function (err) {
+      console.warn('Supabase contracts failed', err.detail || err);
+      toast('Contracts could not load from Supabase, so these are from Google Sheets.', true);
+      return data;
+    });
+  }
+
+  // Puts the Supabase contract records into a school page's data.
+  function applyDbSchool(name, res) {
+    var s = (state.data.schools || []).filter(function (x) { return x.name === name; })[0];
+    if (s && res.school) { res.school.contract = s.contract; if (s.health) res.school.health = s.health; }
+    if (state.dbContracts && can('contract.docs')) {
+      res.contracts = state.dbContracts.periods[name] || [];
+      res.docs = state.dbContracts.docs[name] || [];
+      res.contractHistory = [];
+    }
   }
 
   /* ---------------------------------------------------------------- */
@@ -927,11 +990,21 @@
       if (useDb() && state.data) {
         res.contacts = (state.data.contacts || []).filter(function (ct) { return norm(ct.school) === norm(name); });
         if (res.contactHistory) res.contactHistory = [];
+        applyDbSchool(name, res);
       }
       state.schoolCache[name] = res;
       paintSchool(name, res);
     }).catch(function (err) {
       if (err.code === 'auth_expired') return;
+      // A school that so far exists only in Supabase: show what Supabase has.
+      var only = useDb() && state.data && (state.data.schools || []).filter(function (x) { return x.name === name && x.fromDb; })[0];
+      if (only) {
+        var res = { school: only, activity: [], contacts: (state.data.contacts || []).filter(function (ct) { return norm(ct.school) === norm(name); }) };
+        applyDbSchool(name, res);
+        state.schoolCache[name] = res;
+        paintSchool(name, res);
+        return;
+      }
       var body = $('#school-body');
       if (body && !cached) body.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
     });
@@ -3824,6 +3897,20 @@
       if (payload.end < payload.start) { toast('The end date must be after the start date.', true); return; }
       var sb = form.querySelector('[type="submit"]');
       sb.disabled = true; sb.textContent = 'Saving...';
+      if (useDb()) {
+        payload.id = form.getAttribute('data-row');
+        PangiaDB.updateContract(payload).then(function (r) {
+          return withDbContracts(state.data).then(function () {
+            delete state.schoolCache[payload.school];
+            toast(r.changed ? 'Contract saved.' : 'No changes to save.');
+            renderRoute();
+          });
+        }).catch(function (err) {
+          sb.disabled = false; sb.textContent = 'Save contract';
+          toast(err.message, true);
+        });
+        return;
+      }
       api('updateContract', payload).then(function (res) {
         state.data = res.boot;
         state.schoolCache[payload.school] = res.school;
@@ -3840,6 +3927,19 @@
       if (data.end < data.start) { toast('The end date must be after the start date.', true); return; }
       var b = form.querySelector('[type="submit"]');
       b.disabled = true; b.textContent = 'Saving...';
+      if (useDb()) {
+        PangiaDB.addContract(data).then(function () {
+          return withDbContracts(state.data).then(function () {
+            state.schoolCache = {};
+            toast('Contract saved for ' + data.school);
+            location.hash = schoolHref(data.school);
+          });
+        }).catch(function (err) {
+          b.disabled = false; b.textContent = 'Save contract';
+          toast(err.message, true);
+        });
+        return;
+      }
       api('addContract', data).then(function (res) {
         state.data = res;
         state.schoolCache = {};
