@@ -549,7 +549,48 @@
     });
   }
 
+  /* ---- Products (readProducts_ and apiSaveProduct_ in Code.gs) ---- */
+  var PRODUCT_CATEGORIES = ['Combo', 'Fridge', 'Microwave', 'Loft', 'Bed', 'Safe', 'Parts', 'Other'];
+
+  function loadProducts() {
+    return db().from('products').select('id, name, category, aliases, active, notes').order('created_at').order('id').then(function (res) {
+      if (res.error) throw fail(res.error);
+      return res.data.map(function (p) {
+        return { id: p.id, name: p.name, category: p.category, aliases: p.aliases || [], active: p.active, notes: p.notes || '' };
+      });
+    });
+  }
+
+  /** On-Field and Managers. Resolves to the full product list. */
+  function saveProduct(payload) {
+    var clean = function (v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u001F]/g, ' ').trim().slice(0, max); };
+    var name = clean(payload.name, 80);
+    if (name.length < 2) return Promise.reject(new Error('Enter a product name.'));
+    var row = {
+      name: name, name_key: norm(name),
+      category: PRODUCT_CATEGORIES.indexOf(payload.category) !== -1 ? payload.category : 'Other',
+      aliases: clean(payload.aliases, 400).split(',').map(function (a) { return a.trim().toLowerCase(); })
+        .filter(function (a, i, all) { return a && all.indexOf(a) === i; }),
+      active: payload.active !== false
+    };
+    if (payload.notes !== undefined) row.notes = clean(payload.notes, 300) || null;
+    var id = clean(payload.id, 64);
+    return db().auth.getUser().then(function (u) {
+      row.updated_by = u.data && u.data.user ? u.data.user.id : null;
+      var write = id
+        ? db().from('products').update(row).eq('id', id).select('id')
+        : db().from('products').insert(Object.assign({ id: 'p-' + crypto.randomUUID().slice(0, 8) }, row)).select('id');
+      return write;
+    }).then(function (res) {
+      if (res.error && res.error.code === '23505') throw new Error('A product with that name already exists.');
+      if (res.error || !res.data || !res.data.length) throw fail(res.error, 'Your role cannot edit products.');
+      return loadProducts();
+    });
+  }
+
   window.PangiaDB = {
+    loadProducts: loadProducts,
+    saveProduct: saveProduct,
     loadStorage: loadStorage,
     saveStorage: saveStorage,
     loadLocations: loadLocations,

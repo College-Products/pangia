@@ -2670,7 +2670,20 @@
 
   function loadInventory(force) {
     if (state.inv && !force) return Promise.resolve(state.inv);
-    return api('inventory').then(function (r) { state.inv = r; return r; });
+    return api('inventory').then(withDbProducts).then(function (r) { state.inv = r; return r; });
+  }
+
+  // Products come from Supabase. The shipments log and stock still come from Sheets for now.
+  function withDbProducts(inv) {
+    if (!useDb() || !inv) return Promise.resolve(inv);
+    return PangiaDB.loadProducts().then(function (list) {
+      inv.products = list;
+      return inv;
+    }, function (err) {
+      console.warn('Supabase products failed', err.detail || err);
+      toast('Products could not load from Supabase, so these are from Google Sheets.', true);
+      return inv;
+    });
   }
 
   function viewInventory(query) {
@@ -2868,7 +2881,10 @@
   function invSave(action, payload, btn, msg) {
     var label = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-    return api(action, payload).then(function (r) {
+    var saving = useDb() && action === 'saveProduct'
+      ? PangiaDB.saveProduct(payload).then(function (list) { return Object.assign({}, state.inv, { products: list }); })
+      : api(action, payload).then(withDbProducts);
+    return saving.then(function (r) {
       state.inv = r;
       closeModal();
       toast(msg);
