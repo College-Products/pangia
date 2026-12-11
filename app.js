@@ -1052,6 +1052,10 @@
           if (can('storage.edit')) res.storageHistory = h.storage || [];
         }, function (err) { console.warn('Supabase history failed', err.detail || err); }));
       }
+      if (can('inventory')) {
+        work.push(PangiaDB.inventoryForSchool(name, dbAppNames()).then(function (v) { res.inventory = v; },
+          function (err) { console.warn('Supabase inventory failed', err.detail || err); }));
+      }
       if (can('finance')) {
         work.push(PangiaDB.financeForSchool(name, dbAppNames()).then(function (b) { res.billing = b; },
           function (err) { console.warn('Supabase billing failed', err.detail || err); }));
@@ -2682,15 +2686,14 @@
     return api('inventory').then(withDbProducts).then(function (r) { state.inv = r; return r; });
   }
 
-  // Products come from Supabase. The shipments log and stock still come from Sheets for now.
+  // Products, the shipments log and stock come from Supabase. Rental stock by product (b2c) still comes from Sheets for now.
   function withDbProducts(inv) {
     if (!useDb() || !inv) return Promise.resolve(inv);
-    return PangiaDB.loadProducts().then(function (list) {
-      inv.products = list;
-      return inv;
+    return PangiaDB.loadInventory(dbAppNames()).then(function (d) {
+      return Object.assign(inv, d);
     }, function (err) {
-      console.warn('Supabase products failed', err.detail || err);
-      toast('Products could not load from Supabase, so these are from Google Sheets.', true);
+      console.warn('Supabase inventory failed', err.detail || err);
+      toast('Inventory could not load from Supabase, so these numbers are from Google Sheets.', true);
       return inv;
     });
   }
@@ -2892,7 +2895,9 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     var saving = useDb() && action === 'saveProduct'
       ? PangiaDB.saveProduct(payload).then(function (list) { return Object.assign({}, state.inv, { products: list }); })
-      : api(action, payload).then(withDbProducts);
+      : useDb() && action === 'saveShipment'
+        ? PangiaDB.saveShipment(payload, dbAppNames()).then(function (d) { return Object.assign({}, state.inv, d); })
+        : api(action, payload).then(withDbProducts);
     return saving.then(function (r) {
       state.inv = r;
       closeModal();

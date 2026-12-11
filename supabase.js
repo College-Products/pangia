@@ -1030,6 +1030,173 @@
     });
   }
 
+  /* ---- Inventory: shipments log and stock by location (inventoryState_ in Code.gs) ---- */
+  // Every stock number is worked out from the shipments log plus rental units out with students
+  // (from the synced orders). A Count sets a location's number.
+  var SHIPMENT_TYPES = ['Shipment', 'Pickup', 'Transfer', 'Received', 'Sale', 'Count', 'Write-off'];
+  var PRODUCT_CATEGORIES = ['Combo', 'Fridge', 'Microwave', 'Loft', 'Bed', 'Safe', 'Parts', 'Other'];
+  function schoolKey(name) {
+    return String(name || '').replace(/&amp;/gi, '&').toLowerCase().replace(/univesity/g, 'university').replace(/\bsaint\b/g, 'st').replace(/&/g, ' ')
+      .replace(/\b(and|at|the)\b/g, ' ').replace(/[^a-z0-9]/g, '');
+  }
+
+  function inventoryState(appNames) {
+    appNames = appNames || [];
+    return Promise.all([
+      db().from('shipments').select('id, ship_date, type, product_id, qty, from_loc, to_loc, ref, notes, source, created_at, created_by_name'),
+      rpc('inventory_rental_moves'),
+      rpc('inventory_spots'),
+      loadSchools(),
+      db().from('school_programs').select('school_id, program'),
+      loadProducts()
+    ]).then(function (r) {
+      if (r[0].error) throw fail(r[0].error, 'Your role cannot open Inventory.');
+      var schools = r[3], nameOf = {};
+      schools.list.forEach(function (s) { nameOf[s.id] = appName(s, appNames); });
+      // One spelling per school, so a Count and a delivery at the same school add up in one place.
+      var canon = {};
+      var loc = function (raw) {
+        var m = String(raw || '').match(/^(school|sold):(.+)$/);
+        if (!m) return String(raw || '');
+        var k = m[2];
+        if (!(k in canon)) { var id = schoolIdFor(k, schools); canon[k] = id && nameOf[id] ? nameOf[id] : k.trim(); }
+        return m[1] + ':' + canon[k];
+      };
+      var spots = {};
+      r[2].forEach(function (s) { spots[s.id] = { id: s.id, company: s.label, type: s.type, status: s.status, school: nameOf[s.school_id] || '' }; });
+      var shipments = r[0].data.map(function (s) {
+        return { id: s.id, date: s.ship_date, type: s.type, product: s.product_id, qty: s.qty, from: loc(s.from_loc), to: loc(s.to_loc),
+          ref: s.ref || '', notes: s.notes || '', source: s.source || '', createdAt: s.created_at || '', by: s.created_by_name || '' };
+      });
+      r[1].forEach(function (m, i) {
+        var school = 'school:' + (nameOf[m.school_id] || m.school_id);
+        var back = m.type === 'Pickup';
+        shipments.push({ id: 'wc-' + (i + 1), date: m.day, type: m.type, product: m.product_id, qty: Number(m.qty),
+          from: back ? school : m.home, to: back ? m.home : school, ref: 'Web orders',
+          notes: back ? 'Rental pickups from WooCommerce (Returned)' : 'Rental deliveries from WooCommerce (Delivered)',
+          source: 'WooCommerce', createdAt: '', by: 'Pangia sync' });
+      });
+      var calc = computeStock(shipments);
+      var program = {};
+      if (!r[4].error) r[4].data.forEach(function (p) { if (p.program && nameOf[p.school_id]) program[schoolKey(nameOf[p.school_id])] = PROGRAM_NAMES[p.program] || p.program; });
+      var locs = {};
+      Object.keys(spots).forEach(function (id) { if (spots[id].status === 'Active') locs['wh:' + id] = true; });
+      Object.keys(calc.stock).forEach(function (l) { locs[l] = true; });
+      var order = { warehouse: 0, school: 1, sold: 2 };
+      var locations = Object.keys(locs).map(function (l) {
+        var info = locInfo(l, spots);
+        if (info.school) info.program = program[schoolKey(info.school)] || '';
+        var items = calc.stock[l] || {};
+        Object.keys(items).forEach(function (p) { if (!items[p]) delete items[p]; });
+        var wh = l.indexOf('wh:') === 0 ? spots[l.slice(3)] : null;
+        return Object.assign({ loc: l, items: items, total: Object.keys(items).reduce(function (a, p) { return a + items[p]; }, 0), last: calc.last[l] || null,
+          storageId: l.indexOf('wh:') === 0 ? l.slice(3) : '', type: wh ? wh.type : '' }, info);
+      }).sort(function (a, b) { return ((order[a.kind] || 0) - (order[b.kind] || 0)) || a.label.localeCompare(b.label); });
+      return { products: r[5], shipments: shipments, locations: locations, spots: spots };
+    });
+  }
+
+  function locInfo(l, spots) {
+    var i = l.indexOf(':');
+    var kind = i === -1 ? l : l.slice(0, i), ref = i === -1 ? '' : l.slice(i + 1);
+    if (kind === 'wh') {
+      var st = spots[ref];
+      return { kind: 'warehouse', label: st ? st.company + (st.school ? ' (' + st.school + ')' : '') : 'Removed storage location', school: st ? st.school : '' };
+    }
+    if (kind === 'school') return { kind: 'school', label: ref, school: ref };
+    if (kind === 'rentals') return { kind: 'pool', label: 'Rental stock (no storage set for the school)' };
+    if (kind === 'sold') return { kind: 'sold', label: ref + ' (sold)', school: ref };
+    if (kind === 'supplier') return { kind: 'supplier', label: 'Supplier' };
+    if (kind === 'scrap') return { kind: 'scrap', label: 'Written off' };
+    return { kind: 'other', label: l };
+  }
+
+  function computeStock(shipments) {
+    var stock = {}, last = {};
+    var tracked = function (l) { return /^(wh|school|sold):/.test(l); };
+    var bump = function (l, p, q) { if (!tracked(l)) return; stock[l] = stock[l] || {}; stock[l][p] = (stock[l][p] || 0) + q; };
+    shipments.slice().sort(function (a, b) { return a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt); }).forEach(function (s) {
+      if (s.type === 'Count') { if (tracked(s.to)) { stock[s.to] = stock[s.to] || {}; stock[s.to][s.product] = s.qty; } }
+      else { bump(s.from, s.product, -s.qty); bump(s.to, s.product, s.qty); }
+      [s.from, s.to].forEach(function (l) { if (tracked(l) && (!last[l] || s.date >= last[l].date)) last[l] = { date: s.date, type: s.type, qty: s.qty, product: s.product }; });
+    });
+    return { stock: stock, last: last };
+  }
+
+  /** The Inventory page: products, stock by location and the latest 400 shipments. */
+  function loadInventory(appNames) {
+    return inventoryState(appNames).then(function (inv) {
+      var list = inv.shipments.sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt); });
+      return {
+        products: inv.products, locations: inv.locations, shipmentCount: list.length,
+        shipments: list.slice(0, 400).map(function (s) {
+          return Object.assign(s, { fromLabel: locInfo(s.from, inv.spots).label, toLabel: locInfo(s.to, inv.spots).label });
+        }),
+        options: { types: SHIPMENT_TYPES, categories: PRODUCT_CATEGORIES }
+      };
+    });
+  }
+
+  /** inventoryForSchool_: units placed and sold at one school, and its latest moves. */
+  function inventoryForSchool(name, appNames) {
+    return inventoryState(appNames).then(function (inv) {
+      var key = schoolKey(name);
+      var mine = function (l) { var m = l.match(/^(school|sold):(.+)$/); return !!m && schoolKey(m[2]) === key; };
+      var pname = {}; inv.products.forEach(function (p) { pname[p.id] = p.name; });
+      var sum = function (kind) {
+        var o = {};
+        inv.locations.filter(function (l) { return l.kind === kind && schoolKey(l.school) === key; }).forEach(function (l) {
+          Object.keys(l.items).forEach(function (p) { var n = pname[p] || p; o[n] = (o[n] || 0) + l.items[p]; });
+        });
+        return Object.keys(o).map(function (k) { return { product: k, qty: o[k] }; });
+      };
+      var moves = inv.shipments.filter(function (s) { return mine(s.from) || mine(s.to); }).sort(function (a, b) { return b.date.localeCompare(a.date); }).slice(0, 8).map(function (s) {
+        return { date: s.date, type: s.type, product: pname[s.product] || s.product, qty: s.qty, from: locInfo(s.from, inv.spots).label, to: locInfo(s.to, inv.spots).label, ref: s.ref };
+      });
+      return { placed: sum('school'), sold: sum('sold'), moves: moves };
+    });
+  }
+
+  function cleanLoc(v) {
+    var s = txt(v, 240);
+    if (/^(supplier|scrap)$/.test(s)) return s;
+    var m = s.match(/^(wh|school|sold):(.+)$/);
+    return m ? m[1] + ':' + m[2].trim() : '';
+  }
+
+  /** apiSaveShipment_. On-Field and Managers (the database enforces it). */
+  function saveShipment(payload, appNames) {
+    var id = txt(payload.id, 64);
+    if (/^wc-/.test(id)) return Promise.reject(new Error('Rental moves come from web orders, so they can only change in WooCommerce.'));
+    var write;
+    if (payload.remove) {
+      write = db().from('shipments').delete().eq('id', id).select('id');
+    } else {
+      var type = SHIPMENT_TYPES.indexOf(payload.type) !== -1 ? payload.type : 'Shipment';
+      if (!payload.product) return Promise.reject(new Error('Pick a product.'));
+      var qty = Math.round(Number(payload.qty));
+      if (!isFinite(qty) || qty < 0 || (qty === 0 && type !== 'Count')) return Promise.reject(new Error('Enter a quantity.'));
+      var from = type === 'Count' ? '' : cleanLoc(payload.from), to = cleanLoc(payload.to);
+      if (!to) return Promise.reject(new Error(type === 'Count' ? 'Pick where you counted.' : 'Pick where the units went.'));
+      if (type !== 'Count' && !from) return Promise.reject(new Error('Pick where the units came from.'));
+      if (from && from === to) return Promise.reject(new Error('From and To are the same place.'));
+      var row = { ship_date: isYmd(payload.date) ? payload.date : ymdOf(new Date()), type: type, product_id: String(payload.product), qty: qty,
+        from_loc: from || null, to_loc: to, ref: txt(payload.ref, 80) || null, notes: txt(payload.notes, 400) || null };
+      write = db().auth.getUser().then(function (u) {
+        var user = u.data && u.data.user, meta = (user && user.user_metadata) || {};
+        row.created_by_name = meta.full_name || meta.name || (user && user.email) || null;
+        if (id) return db().from('shipments').update(row).eq('id', id).select('id');
+        row.created_by = user ? user.id : null;
+        return db().from('shipments').insert(row).select('id');
+      });
+    }
+    return write.then(function (res) {
+      if (res.error) throw fail(res.error, 'Your role cannot log shipments.');
+      if (id && !res.data.length) throw new Error('That shipment was not found. Reload and try again.');
+      return loadInventory(appNames);
+    });
+  }
+
   var FINANCE_ACTIONS = { salesTax: salesTax, saveTaxState: saveTaxState, logFiling: logFiling, yearEnd: yearEnd, syncSales: syncSales, saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
   /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
   function finance(action, payload, appNames) {
@@ -1039,6 +1206,9 @@
   }
 
   window.PangiaDB = {
+    loadInventory: loadInventory,
+    inventoryForSchool: inventoryForSchool,
+    saveShipment: saveShipment,
     finance: finance,
     financeForSchool: financeForSchool,
     loadProducts: loadProducts,
