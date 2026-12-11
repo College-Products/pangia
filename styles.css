@@ -133,7 +133,12 @@ kbd { font-family: var(--font); font-size: 12px; font-weight: 600; color: var(--
 .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 8px; transition: transform .18s ease, box-shadow .18s ease; }
 .kpi:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
 .kpi .label { font-size: 13px; font-weight: 500; color: var(--muted); }
-.kpi .value { font-family: var(--display); font-size: 32px; font-weight: 800; letter-spacing: -0.02em; }
+.kpi .value { font-family: var(--display); font-size: 32px; font-weight: 800; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+/* Long numbers (like $1,358,523.39) shrink to fit the card instead of spilling out of it. */
+@supports (container-type: inline-size) {
+  .kpi { container-type: inline-size; min-width: 0; }
+  .kpi .value { font-size: clamp(20px, 12.5cqi, 32px); }
+}
 
 /* ---------- Badges & buttons ---------- */
 .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
