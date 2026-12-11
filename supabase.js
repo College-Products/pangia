@@ -1092,7 +1092,7 @@
         return Object.assign({ loc: l, items: items, total: Object.keys(items).reduce(function (a, p) { return a + items[p]; }, 0), last: calc.last[l] || null,
           storageId: l.indexOf('wh:') === 0 ? l.slice(3) : '', type: wh ? wh.type : '' }, info);
       }).sort(function (a, b) { return ((order[a.kind] || 0) - (order[b.kind] || 0)) || a.label.localeCompare(b.label); });
-      return { products: r[5], shipments: shipments, locations: locations, spots: spots };
+      return { products: r[5], shipments: shipments, locations: locations, spots: spots, nameOf: nameOf };
     });
   }
 
@@ -1197,6 +1197,97 @@
     });
   }
 
+  /* ---- Season board (apiSeason_ in Code.gs) ---- */
+  function season(payload, appNames) {
+    var m = new Date().getMonth();
+    var mode = ['fall', 'spring'].indexOf(payload.mode) !== -1 ? payload.mode
+      : payload.mode === 'collection' ? (m >= 9 || m <= 1 ? 'fall' : 'spring') : 'delivery';
+    return Promise.all([rpc('season_board', { p_mode: mode }), rpc('season_days', { p_mode: mode }), loadSchools(), rpc('orders_sync_status').catch(function () { return {}; })]).then(function (r) {
+      var nameOf = {};
+      r[2].list.forEach(function (s) { nameOf[s.id] = appName(s, appNames || []); });
+      var today = ymdOf(new Date());
+      var rank = { Behind: 0, 'In progress': 1, 'Not started': 2, Done: 3 };
+      var schools = r[0].map(function (x) {
+        var s = { school: (x.school_id && nameOf[x.school_id]) || x.school_name || 'School not matched', orders: Number(x.orders), done: Number(x.done),
+          units: Number(x.units), unitsDone: Number(x.units_done), lastDone: x.last_done || '', due: x.due || '' };
+        s.remaining = s.orders - s.done;
+        s.pct = s.orders ? Math.round(s.done / s.orders * 100) : 0;
+        s.state = !s.remaining ? 'Done' : s.due && s.due < today ? 'Behind' : !s.done ? 'Not started' : 'In progress';
+        return s;
+      }).sort(function (a, b) { return (rank[a.state] - rank[b.state]) || b.remaining - a.remaining; });
+      var daily = {};
+      r[1].forEach(function (d) { daily[d.day] = Number(d.n); });
+      var days = [];
+      for (var t = Date.now() - 20 * 86400000; t <= Date.now(); t += 86400000) { var d = ymdOf(new Date(t)); days.push({ d: d, n: daily[d] || 0 }); }
+      var sum = function (f) { return schools.reduce(function (a, s) { return a + s[f]; }, 0); };
+      var now = new Date();
+      return { mode: mode, since: ymdOf(new Date(now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1, 6, 1)), builtAt: now.toISOString(),
+        syncedAt: r[3].syncedAt || '', days: days, schools: schools,
+        totals: { orders: sum('orders'), done: sum('done'), units: sum('units'), unitsDone: sum('unitsDone'), behind: schools.filter(function (s) { return s.state === 'Behind'; }).length } };
+    });
+  }
+
+  /* ---- Restock planner (buildRestock_ in Code.gs) ---- */
+  /** matchProduct_: finds a product from free text like "3.2 CB". */
+  function matchProduct(text, products) {
+    var s = ' ' + String(text || '').toLowerCase().replace(/[^a-z0-9.\/ ]/g, ' ').replace(/\s+/g, ' ') + ' ';
+    var best = null, bestLen = 0;
+    products.forEach(function (p) {
+      [p.name].concat(p.aliases || []).forEach(function (a) {
+        var al = String(a).toLowerCase().trim();
+        if (al && s.indexOf(' ' + al + ' ') !== -1 && al.length > bestLen) { best = p; bestLen = al.length; }
+      });
+    });
+    return best;
+  }
+
+  /** snapSchools: the directory's schools with their rental stock by product (still from the Inventory Dashboard sheet). */
+  function restock(appNames, snapSchools) {
+    var now = new Date();
+    var y = now.getMonth() >= 2 ? now.getFullYear() : now.getFullYear() - 1;
+    return Promise.all([rpc('restock_units'), inventoryState(appNames)]).then(function (r) {
+      var inv = r[1];
+      var pname = {}; inv.products.forEach(function (p) { pname[p.id] = p.name; });
+      var nameOf = inv.nameOf;
+      var rows = {};
+      var row = function (school, pid) {
+        var k = schoolKey(school) + '|' + pid;
+        return rows[k] = rows[k] || { school: school, product: pid, productName: pname[pid] || pid, atSchool: null, inStorage: 0,
+          t: { last: { fall: 0, spring: 0, summer: 0, year: 0, sold: 0 }, now: { fall: 0, spring: 0, summer: 0, year: 0, sold: 0 } } };
+      };
+      r[0].forEach(function (x) {
+        var which = x.season === y ? 'now' : x.season === y - 1 ? 'last' : '';
+        if (!which) return;
+        var b = row((x.school_id && nameOf[x.school_id]) || x.school_name, x.product_id).t[which];
+        var q = Number(x.qty);
+        if (x.purchase) b.sold += q;
+        else if (x.term === 'Fall') b.fall += q;
+        else if (x.term === 'Spring') b.spring += q;
+        else if (x.term === 'Summer') b.summer += q;
+        else b.year += q;
+      });
+      (snapSchools || []).forEach(function (s) {
+        (s.products || []).forEach(function (pr) {
+          var p = matchProduct(pr.label, inv.products);
+          if (!p || pr.inStock == null) return;
+          var x = row(s.name, p.id);
+          x.atSchool = (x.atSchool || 0) + pr.inStock;
+        });
+      });
+      inv.locations.filter(function (l) { return l.kind === 'warehouse' && l.school; }).forEach(function (l) {
+        Object.keys(l.items).forEach(function (pid) { if (l.items[pid] > 0) row(l.school, pid).inStorage += l.items[pid]; });
+      });
+      var peak = function (b) { return Math.max(b.year + Math.max(b.fall, b.spring), b.summer); };
+      var out = Object.keys(rows).map(function (k) {
+        var x = rows[k], lastRent = peak(x.t.last), nowRent = peak(x.t.now);
+        return { school: x.school, product: x.product, productName: x.productName, last: lastRent + x.t.last.sold, now: nowRent + x.t.now.sold,
+          lastRent: lastRent, nowRent: nowRent, lastSold: x.t.last.sold, nowSold: x.t.now.sold,
+          owned: Math.max(lastRent, nowRent), atSchool: x.atSchool, inStorage: x.inStorage };
+      }).filter(function (x) { return x.last || x.now || x.atSchool || x.inStorage; });
+      return { lastSeason: (y - 1) + '-' + String(y).slice(2), thisSeason: y + '-' + String(y + 1).slice(2), since: y + '-03-01', rows: out, builtAt: now.toISOString() };
+    });
+  }
+
   var FINANCE_ACTIONS = { salesTax: salesTax, saveTaxState: saveTaxState, logFiling: logFiling, yearEnd: yearEnd, syncSales: syncSales, saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
   /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
   function finance(action, payload, appNames) {
@@ -1207,6 +1298,8 @@
 
   window.PangiaDB = {
     loadInventory: loadInventory,
+    season: season,
+    restock: restock,
     inventoryForSchool: inventoryForSchool,
     saveShipment: saveShipment,
     finance: finance,

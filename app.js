@@ -2681,6 +2681,11 @@
       .replace(/\b(and|at|the)\b/g, ' ').replace(/[^a-z0-9]/g, '');
   }
 
+  // The Season board is worked out from the synced orders in Supabase when it's on.
+  function seasonApi() {
+    return useDb() ? PangiaDB.season({ mode: state.seasonMode }, dbAppNames()) : api('season', { mode: state.seasonMode });
+  }
+
   function loadInventory(force) {
     if (state.inv && !force) return Promise.resolve(state.inv);
     return api('inventory').then(withDbProducts).then(function (r) { state.inv = r; return r; });
@@ -3250,7 +3255,7 @@
   }
 
   function loadSeason() {
-    return api('season', { mode: state.seasonMode }).then(function (r) { state.season = r; paintSeason(); })
+    return seasonApi().then(function (r) { state.season = r; paintSeason(); })
       .catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#season-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
   }
 
@@ -3293,7 +3298,7 @@
     seasonTimer = setInterval(function () {
       if (parseRoute().name !== 'season') { clearInterval(seasonTimer); return; }
       if (document.hidden || state.modal) return;
-      api('season', { mode: state.seasonMode }).then(function (r) { state.season = r; paintSeason(); }).catch(function () { /* next time */ });
+      seasonApi().then(function (r) { state.season = r; paintSeason(); }).catch(function () { /* next time */ });
     }, 5 * 60 * 1000);
   }
 
@@ -3322,7 +3327,7 @@
   function invRestock() {
     var r = state.restock;
     if (!r) {
-      api('restock').then(function (d) { state.restock = d; paintInventory(); }).catch(function (err) { if (err.code !== 'auth_expired') toast(err.message, true); });
+      (useDb() ? PangiaDB.restock(dbAppNames(), (state.data && state.data.schools) || []) : api('restock')).then(function (d) { state.restock = d; paintInventory(); }).catch(function (err) { if (err.code !== 'auth_expired') toast(err.message, true); });
       return '<div class="skel" style="height:420px;margin-top:16px"></div>';
     }
     var rows = restockRows();
