@@ -835,7 +835,202 @@
     });
   }
 
-  var FINANCE_ACTIONS = { saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
+  /* ---- Sales tax, filings and year-end (apiSalesTax_, apiYearEnd_ in Code.gs) ---- */
+  var STATE_NAMES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia',
+    FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland',
+    MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey',
+    NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina',
+    SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming' };
+
+  function periodOf(ymd, kind) {
+    var y = ymd.slice(0, 4), m = Number(ymd.slice(5, 7));
+    if (kind === 'year') return y;
+    if (kind === 'quarter') return y + '-Q' + Math.ceil(m / 3);
+    return ymd.slice(0, 7);
+  }
+  function stateCode(raw) {
+    var s = String(raw || '').trim();
+    if (s.length === 2) return s.toUpperCase();
+    return Object.keys(STATE_NAMES).filter(function (k) { return STATE_NAMES[k].toLowerCase() === s.toLowerCase(); })[0] || '';
+  }
+  /** filingPeriods_: the last few periods for a state, with due dates. */
+  function filingPeriods(ts) {
+    var kind = ts.frequency === 'Quarterly' ? 'quarter' : ts.frequency === 'Annual' ? 'year' : 'month';
+    var now = new Date(), out = [];
+    for (var back = 3; back >= 0; back--) {
+      var start, end;
+      if (kind === 'month') { start = new Date(now.getFullYear(), now.getMonth() - back, 1); end = new Date(start.getFullYear(), start.getMonth() + 1, 0); }
+      else if (kind === 'quarter') { var q0 = Math.floor(now.getMonth() / 3) * 3; start = new Date(now.getFullYear(), q0 - back * 3, 1); end = new Date(start.getFullYear(), start.getMonth() + 3, 0); }
+      else { start = new Date(now.getFullYear() - back, 0, 1); end = new Date(start.getFullYear(), 11, 31); }
+      var lastDay = new Date(end.getFullYear(), end.getMonth() + 2, 0).getDate();
+      var due = new Date(end.getFullYear(), end.getMonth() + 1, Math.min(ts.dueDay, lastDay));
+      out.push({ period: periodOf(ymdOf(start), kind), start: ymdOf(start), end: ymdOf(end), due: ymdOf(due), closed: end < now });
+    }
+    return out;
+  }
+  function round2(o) { Object.keys(o).forEach(function (k) { if (typeof o[k] === 'number') o[k] = Math.round(o[k] * 100) / 100; }); return o; }
+  function rpc(name, args) { return db().rpc(name, args || {}).then(function (r) { if (r.error) throw fail(r.error, r.error.message); return r.data; }); }
+
+  function salesTax(payload) {
+    var kind = ['month', 'quarter', 'year'].indexOf(payload.kind) !== -1 ? payload.kind : 'quarter';
+    return Promise.all([
+      rpc('finance_sales_by_period', { p_kind: kind }),
+      db().from('invoices').select('school_id, school_name, invoice_date, status, taxable, subtotal, tax').in('status', ['In QuickBooks', 'Paid', 'Ready']),
+      db().from('school_tax').select('school_id, state'),
+      db().from('school_programs').select('school_id, state'),
+      db().from('tax_exemptions').select('school_id, school_name, state'),
+      db().from('tax_states').select('*'),
+      db().from('tax_filings').select('*'),
+      rpc('orders_sync_status')
+    ]).then(function (r) {
+      [1, 2, 3, 4, 5, 6].forEach(function (i) { if (r[i].error) throw fail(r[i].error); });
+      var periods = {};
+      var slot = function (per, st) {
+        var p = periods[per] = periods[per] || {};
+        return p[st] = p[st] || { state: st, orders: 0, gross: 0, taxable: 0, exempt: 0, tax: 0, refunds: 0, refundTax: 0, b2bTaxable: 0, b2bExempt: 0, b2bTax: 0, noTax: 0, noTaxGross: 0 };
+      };
+      r[0].forEach(function (x) {
+        var s = slot(x.period, x.state);
+        s.orders += Number(x.orders); s.gross += Number(x.gross); s.taxable += Number(x.taxable); s.exempt += Number(x.exempt); s.tax += Number(x.tax);
+        s.refunds += Number(x.refunds); s.refundTax += Number(x.refund_tax); s.noTax += Number(x.no_tax); s.noTaxGross += Number(x.no_tax_gross);
+      });
+      // stateFromSchool_: the school's tax state, then its map location, then its exemption certificate.
+      var taxState = {}, locState = {}, exState = {};
+      r[2].data.forEach(function (t) { if (t.state) taxState[t.school_id] = t.state; });
+      r[3].data.forEach(function (p) { if (p.state && !locState[p.school_id]) locState[p.school_id] = p.state; });
+      r[4].data.forEach(function (e) { if (e.state) { exState[norm(e.school_name)] = e.state; if (e.school_id) exState[e.school_id] = e.state; } });
+      r[1].data.forEach(function (i) {
+        var st = stateCode((i.school_id && taxState[i.school_id]) || (i.school_id && exState[i.school_id]) || exState[norm(i.school_name)] || (i.school_id && locState[i.school_id])) || '??';
+        var s = slot(periodOf(i.invoice_date, kind), st);
+        if (i.taxable) { s.b2bTaxable += Number(i.subtotal); s.b2bTax += Number(i.tax); } else s.b2bExempt += Number(i.subtotal);
+      });
+      var byName = function (a, b) { return (STATE_NAMES[a] || 'zz' + a).localeCompare(STATE_NAMES[b] || 'zz' + b); };
+      var list = Object.keys(periods).sort().reverse().map(function (per) {
+        return { period: per, states: Object.keys(periods[per]).sort(byName).map(function (k) { return round2(periods[per][k]); }) };
+      });
+      var states = r[5].data.map(function (s) { return { state: s.state, registered: s.registered, frequency: s.frequency, dueDay: s.due_day, notes: s.notes || '' }; });
+      var filings = r[6].data.map(function (f) {
+        return { id: f.id, state: f.state, period: f.period, filedOn: f.filed_on, amount: Number(f.amount), confirmation: f.confirmation || '', notes: f.notes || '', by: f.filed_by_name || '' };
+      });
+      var calendar = states.filter(function (s) { return s.registered; }).map(function (s) {
+        return { state: s.state, name: STATE_NAMES[s.state] || s.state, frequency: s.frequency, dueDay: s.dueDay, notes: s.notes,
+          periods: filingPeriods(s).map(function (p) { p.filed = filings.filter(function (f) { return f.state === s.state && f.period === p.period; })[0] || null; return p; }) };
+      });
+      return { kind: kind, periods: list, calendar: calendar, taxStates: states, stateNames: STATE_NAMES, syncedAt: r[7].syncedAt || '', ordersOnFile: r[7].ordersOnFile || 0 };
+    });
+  }
+
+  function saveTaxState(payload) {
+    var st = String(payload.state || '').trim().toUpperCase();
+    if (!STATE_NAMES[st]) return Promise.reject(new Error('Pick a state.'));
+    var write = payload.remove
+      ? db().from('tax_states').delete().eq('state', st).select('state')
+      : db().from('tax_states').upsert({
+        state: st, registered: payload.registered !== false,
+        frequency: ['Monthly', 'Quarterly', 'Annual'].indexOf(payload.frequency) !== -1 ? payload.frequency : 'Monthly',
+        due_day: Math.max(1, Math.min(31, Number(payload.dueDay) || 20)), notes: txt(payload.notes, 300) || null
+      }).select('state');
+    return write.then(function (res) {
+      if (res.error) throw fail(res.error, 'Only Managers and Finance can edit tax states.');
+      return salesTax({ kind: payload.kind });
+    });
+  }
+
+  function logFiling(payload) {
+    var st = String(payload.state || '').toUpperCase();
+    if (!STATE_NAMES[st] || !payload.period) return Promise.reject(new Error('Pick the state and period.'));
+    var write = payload.undo
+      ? db().from('tax_filings').delete().eq('state', st).eq('period', String(payload.period)).select('id')
+      : db().auth.getUser().then(function (u) {
+        var user = u.data && u.data.user;
+        var meta = (user && user.user_metadata) || {};
+        return db().from('tax_filings').upsert({
+          state: st, period: txt(payload.period, 20), filed_on: isYmd(payload.filedOn) ? payload.filedOn : ymdOf(new Date()),
+          amount: money(payload.amount), confirmation: txt(payload.confirmation, 80) || null, notes: txt(payload.notes, 300) || null,
+          filed_by: user ? user.id : null, filed_by_name: meta.full_name || meta.name || (user && user.email) || null
+        }, { onConflict: 'state,period' }).select('id');
+      });
+    return write.then(function (res) {
+      if (res.error) throw fail(res.error, 'Only Managers and Finance can log filings.');
+      return salesTax({ kind: payload.kind });
+    });
+  }
+
+  /** productGroup_ in Code.gs. */
+  function productGroup(name) {
+    var n = String(name || '').toLowerCase();
+    var size = (n.match(/(\d+\.\d)/) || [])[1];
+    if (/processing fee/.test(n)) return 'Processing fees';
+    if (/transfer/.test(n)) return 'Transfer fees';
+    if (/termination|late fee|damage|replacement/.test(n)) return 'Termination and damage fees';
+    if (/extension/.test(n)) return 'Rental extensions';
+    if (/^upgrade|shelf|ladder|rail/.test(n)) return 'Loft add-ons';
+    if (/safe/.test(n)) return /quickkey|purchase|buy/.test(n) ? 'QuickKey Safe (sale)' : 'Safe rental';
+    if (/loft/.test(n)) return 'Loft kit';
+    if (/combo|microchill|combination/.test(n)) return (size ? size + ' ' : '') + 'Combo';
+    if (/fridge|refrigerator|freezer/.test(n)) return (size ? size + ' ' : '') + 'Fridge';
+    if (/shelf|ladder|rail/.test(n)) return 'Loft add-ons';
+    if (/assembl|clean|deliver|service/.test(n)) return 'Services';
+    return 'Other';
+  }
+
+  function yearEnd(payload, appNames) {
+    var year = Number(payload.year) || new Date().getFullYear();
+    return Promise.all([
+      rpc('finance_year_lines', { p_year: year }),
+      db().from('invoices').select('school_id, school_name, invoice_date, status, type, lines, subtotal, tax').in('status', ['In QuickBooks', 'Paid'])
+        .gte('invoice_date', year + '-01-01').lte('invoice_date', year + '-12-31'),
+      loadSchools(),
+      rpc('orders_sync_status')
+    ]).then(function (r) {
+      if (r[1].error) throw fail(r[1].error);
+      var nameOf = {};
+      r[2].list.forEach(function (s) { nameOf[s.id] = appName(s, appNames || []); });
+      var byProduct = {}, bySchool = {}, byMonth = {}, refunds = 0;
+      var bump = function (map, key, fields) {
+        var x = map[key] = map[key] || { key: key, b2c: 0, lease: 0, purchase: 0, qty: 0, tax: 0 };
+        Object.keys(fields).forEach(function (f) { x[f] += fields[f]; });
+      };
+      r[0].forEach(function (x) {
+        var f = { b2c: Number(x.net), tax: Number(x.tax) };
+        if (x.dim === 'product') bump(byProduct, productGroup(x.key), { b2c: f.b2c, qty: Number(x.qty), tax: f.tax });
+        else if (x.dim === 'school') bump(bySchool, (x.school_id && nameOf[x.school_id]) || x.key || 'Unknown school', f);
+        else if (x.dim === 'month') bump(byMonth, x.key, f);
+        else if (x.dim === 'refunds') refunds = Number(x.net);
+      });
+      r[1].data.forEach(function (i) {
+        var f = i.type === 'Lease payment' ? 'lease' : 'purchase';
+        (i.lines || []).forEach(function (l) {
+          var o = {}; o[f] = l.qty * l.rate; o.qty = i.type === 'Lease payment' ? 0 : l.qty;
+          bump(byProduct, i.type === 'Lease payment' ? 'Lease payments' : productGroup(l.item + ' ' + l.description), o);
+        });
+        var s = {}; s[f] = Number(i.subtotal); s.tax = Number(i.tax);
+        bump(bySchool, (i.school_id && nameOf[i.school_id]) || i.school_name, s);
+        bump(byMonth, i.invoice_date.slice(0, 7), s);
+      });
+      var finish = function (m) {
+        return Object.keys(m).map(function (k) { return m[k]; }).map(function (x) {
+          ['b2c', 'lease', 'purchase', 'tax'].forEach(function (f) { x[f] = Math.round(x[f] * 100) / 100; });
+          x.total = Math.round((x.b2c + x.lease + x.purchase) * 100) / 100;
+          return x;
+        });
+      };
+      var products = finish(byProduct).sort(function (a, b) { return b.total - a.total; });
+      var schools = finish(bySchool).sort(function (a, b) { return b.total - a.total; });
+      var months = finish(byMonth).sort(function (a, b) { return a.key.localeCompare(b.key); });
+      var sum = function (f) { return Math.round(products.reduce(function (a, x) { return a + x[f]; }, 0) * 100) / 100; };
+      return { year: String(year), totals: { b2c: sum('b2c'), lease: sum('lease'), purchase: sum('purchase'), tax: sum('tax'), refunds: Math.round(refunds * 100) / 100 },
+        products: products, schools: schools, months: months, syncedAt: r[3].syncedAt || '' };
+    });
+  }
+
+  function syncSales() {
+    return rpc('request_orders_sync').then(function (s) {
+      return { done: false, total: s.ordersOnFile, message: 'Sales sync started. New orders show up within about 2 minutes.' };
+    });
+  }
+
+  var FINANCE_ACTIONS = { salesTax: salesTax, saveTaxState: saveTaxState, logFiling: logFiling, yearEnd: yearEnd, syncSales: syncSales, saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
   /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
   function finance(action, payload, appNames) {
     if (action === 'finance') return loadFinance(appNames);

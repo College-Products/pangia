@@ -2181,7 +2181,7 @@
     return finApi('finance').then(function (f) { state.fin = f; return f; });
   }
 
-  // Lease billing, invoices and exemptions run on Supabase when it's on. Sales tax and year-end still come from Apps Script.
+  // Finance (billing, invoices, exemptions, sales tax and year-end) runs on Supabase when it's on.
   function finApi(action, payload) {
     return useDb() ? PangiaDB.finance(action, payload, dbAppNames()) : api(action, payload);
   }
@@ -2500,11 +2500,11 @@
 
   function loadTax() {
     var kind = state.taxKind || 'quarter';
-    return api('salesTax', { kind: kind }).then(function (t) { state.tax = t; if (!state.taxPeriod || !t.periods.some(function (p) { return p.period === state.taxPeriod; })) state.taxPeriod = t.periods[0] ? t.periods[0].period : ''; return t; });
+    return finApi('salesTax', { kind: kind }).then(function (t) { state.tax = t; if (!state.taxPeriod || !t.periods.some(function (p) { return p.period === state.taxPeriod; })) state.taxPeriod = t.periods[0] ? t.periods[0].period : ''; return t; });
   }
   function loadYearEnd() {
     var y = state.yeYear || new Date().getFullYear();
-    return api('yearEnd', { year: y }).then(function (r) { state.ye = r; return r; });
+    return finApi('yearEnd', { year: y }).then(function (r) { state.ye = r; return r; });
   }
 
   function periodName(p) {
@@ -2612,7 +2612,7 @@
 
   function taxStateCall(payload) {
     payload.kind = state.taxKind || 'quarter';
-    return api('saveTaxState', payload).then(function (t) { state.tax = t; openTaxStatesModal(); paintFinance(); toast('Saved'); })
+    return finApi('saveTaxState', payload).then(function (t) { state.tax = t; openTaxStatesModal(); paintFinance(); toast('Saved'); })
       .catch(function (err) { if (err.code !== 'auth_expired') toast(err.message, true); });
   }
 
@@ -3655,7 +3655,7 @@
     if (name === 'sync-sales' && el) {
       el.disabled = true; el.textContent = 'Syncing...';
       toast('Reading WooCommerce orders. The first sync can take a few runs.');
-      return api('syncSales', {}).then(function (r) { toast(r.message); state.ye = null; return loadTax(); }).then(paintFinance)
+      return finApi('syncSales', {}).then(function (r) { toast(r.message); state.ye = null; return loadTax(); }).then(paintFinance)
         .catch(function (err) { el.disabled = false; el.textContent = 'Sync WooCommerce'; if (err.code !== 'auth_expired') toast(err.message, true); });
     }
     if (name === 'export-tax') return exportTaxCsv();
@@ -3663,7 +3663,7 @@
     if (name === 'file-period' && el) return openFilingModal(el.getAttribute('data-state'), el.getAttribute('data-period'));
     if (name === 'unfile') {
       var uf = $('#filing-form');
-      return api('logFiling', { state: uf.getAttribute('data-state'), period: uf.getAttribute('data-period'), undo: true, kind: state.taxKind }).then(function (t) { state.tax = t; closeModal(); paintFinance(); toast('Filing removed'); })
+      return finApi('logFiling', { state: uf.getAttribute('data-state'), period: uf.getAttribute('data-period'), undo: true, kind: state.taxKind }).then(function (t) { state.tax = t; closeModal(); paintFinance(); toast('Filing removed'); })
         .catch(function (err) { if (err.code !== 'auth_expired') toast(err.message, true); });
     }
     if (name === 'tax-states') return openTaxStatesModal();
@@ -3900,7 +3900,7 @@
       var fe2 = form.elements;
       var fb = form.querySelector('[type="submit"]');
       fb.disabled = true; fb.textContent = 'Saving...';
-      return api('logFiling', { state: form.getAttribute('data-state'), period: form.getAttribute('data-period'), filedOn: fe2.filedOn.value, amount: fe2.amount.value, confirmation: fe2.confirmation.value.trim(), notes: fe2.notes.value.trim(), kind: state.taxKind })
+      return finApi('logFiling', { state: form.getAttribute('data-state'), period: form.getAttribute('data-period'), filedOn: fe2.filedOn.value, amount: fe2.amount.value, confirmation: fe2.confirmation.value.trim(), notes: fe2.notes.value.trim(), kind: state.taxKind })
         .then(function (t) { state.tax = t; closeModal(); paintFinance(); toast('Filing logged'); })
         .catch(function (err) { fb.disabled = false; fb.textContent = 'Mark as filed'; if (err.code !== 'auth_expired') toast(err.message, true); });
     }
