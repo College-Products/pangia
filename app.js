@@ -486,7 +486,7 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
-      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(function (d) {
+      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbStock).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
@@ -607,6 +607,29 @@
     }, function (err) {
       console.warn('Supabase storage failed', err.detail || err);
       toast('Storage could not load from Supabase, so this is from Google Sheets.', true);
+      return data;
+    });
+  }
+
+  // Rental stock at each school (ordered and in stock per product), read from WooCommerce by Supabase.
+  // Roles without Inventory access keep the Sheets numbers for now.
+  function withDbStock(data) {
+    if (!useDb() || !data || !data.schools) return Promise.resolve(data);
+    var mayRead = data.user && data.user.role === 'Manager' || (data.caps || []).indexOf('inventory') !== -1;
+    if (!mayRead) return Promise.resolve(data);
+    return PangiaDB.schoolStock(data.schools.map(function (s) { return s.name; })).then(function (map) {
+      var byKey = {};
+      Object.keys(map).forEach(function (k) { byKey[schoolKey(k)] = map[k]; });
+      data.schools.forEach(function (s) {
+        var e = byKey[schoolKey(s.name)];
+        s.products = e ? e.products : [];
+        s.ordered = e ? e.ordered : null;
+        s.inStock = e ? e.inStock : null;
+        s.stockStatus = e ? e.stockStatus : null;
+      });
+      return data;
+    }, function (err) {
+      console.warn('Supabase school stock failed', err.detail || err);
       return data;
     });
   }
@@ -2691,11 +2714,17 @@
     return api('inventory').then(withDbProducts).then(function (r) { state.inv = r; return r; });
   }
 
-  // Products, the shipments log and stock come from Supabase. Rental stock by product (b2c) still comes from Sheets for now.
+  // Products, the shipments log, stock and rental stock by product (b2c) come from Supabase.
   function withDbProducts(inv) {
     if (!useDb() || !inv) return Promise.resolve(inv);
     return PangiaDB.loadInventory(dbAppNames()).then(function (d) {
-      return Object.assign(inv, d);
+      Object.assign(inv, d);
+      if (state.data && state.data.schools) {
+        inv.b2c = state.data.schools.filter(function (s) { return s.products && s.products.length; }).map(function (s) {
+          return { school: s.name, ordered: s.ordered, inStock: s.inStock, status: s.stockStatus, products: s.products };
+        });
+      }
+      return inv;
     }, function (err) {
       console.warn('Supabase inventory failed', err.detail || err);
       toast('Inventory could not load from Supabase, so these numbers are from Google Sheets.', true);

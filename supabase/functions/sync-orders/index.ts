@@ -87,6 +87,74 @@ async function customerKey(email: string): Promise<string | null> {
   return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Shelf or Ladder upgrades chosen with a line (parseUpgradeAddon in the Inventory Sync script). */
+function upgradeAddons(li: Woo): string[] | null {
+  const out: string[] = [];
+  for (const m of li.meta_data || []) {
+    if (!/upgrade/i.test(String(m.key))) continue;
+    const text = typeof m.value === "string" ? m.value : JSON.stringify(m.value);
+    if (/ladder/i.test(text)) out.push("Ladder");
+    else if (/shelf/i.test(text)) out.push("Shelf");
+  }
+  return out.length ? out : null;
+}
+
+const decodeHtml = (s: string) => s.replace(/&#(\d+);/g, (_, c) => String.fromCharCode(Number(c)))
+  .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&nbsp;/g, " ");
+
+/**
+ * Each school's rental quantity per store product (the Inventory Sync sheet's stock numbers).
+ * Read-only: Pangia never changes the store. A failure here never stops the order sync.
+ */
+async function syncStoreStock(db: ReturnType<typeof createClient>, schoolFor: (uni: string, name: string) => string | null) {
+  const products: Woo[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = await wooGet("products", { per_page: 100, page, status: "any", _fields: "id,name,sku,status,categories,meta_data" });
+    products.push(...r.body);
+    if (page >= r.pages || !r.body.length) break;
+  }
+  if (!products.length) return 0;
+  // University names, for schools whose store id isn't in the directory yet.
+  const site = String(Deno.env.get("WOO_SITE_URL") || "").replace(/\/+$/, "");
+  const uniNames = new Map<string, string>();
+  for (let page = 1; page <= 10; page++) {
+    const res = await fetch(`${site}/wp-json/wp/v2/university?per_page=100&page=${page}&_fields=id,title`, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Pangia/1.0", Accept: "application/json" },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) break;
+    const batch = (await res.json()) as Woo[];
+    if (!batch.length) break;
+    for (const u of batch) uniNames.set(String(u.id), decodeHtml(String(u.title?.rendered || "")));
+    if (batch.length < 100) break;
+  }
+  const now = new Date().toISOString();
+  const productRows = products.map((p) => ({
+    id: Number(p.id), name: decodeHtml(String(p.name || "")).slice(0, 200), sku: String(p.sku || ""), status: String(p.status || ""),
+    categories: (p.categories || []).map((c: Woo) => decodeHtml(String(c.name || ""))), synced_at: now,
+  }));
+  const stockRows: Woo[] = [];
+  for (const p of products) {
+    const meta = (p.meta_data || []).find((m: Woo) => m.key === "_upm_university_data");
+    let data: Woo = {};
+    try { data = meta ? (typeof meta.value === "string" ? JSON.parse(meta.value) : meta.value) || {} : {}; } catch { data = {}; }
+    for (const [uni, entry] of Object.entries(data)) {
+      const name = uniNames.get(uni) || null;
+      stockRows.push({ product_id: Number(p.id), university_id: uni, university_name: name,
+        school_id: schoolFor(uni, name || ""), rental_qty: parseInt(String((entry as Woo)?.rental_qty || "0"), 10) || 0, synced_at: now });
+    }
+  }
+  const up = await db.from("woo_products").upsert(productRows);
+  if (up.error) throw up.error;
+  const del = await db.from("woo_school_stock").delete().lt("synced_at", now);
+  if (del.error) throw del.error;
+  for (let i = 0; i < stockRows.length; i += 500) {
+    const ins = await db.from("woo_school_stock").upsert(stockRows.slice(i, i + 500));
+    if (ins.error) throw ins.error;
+  }
+  return stockRows.length;
+}
+
 async function wooGet(path: string, params: Record<string, string | number>) {
   const site = String(Deno.env.get("WOO_SITE_URL") || "").replace(/\/+$/, "");
   const key = Deno.env.get("WOO_CONSUMER_KEY"), secret = Deno.env.get("WOO_CONSUMER_SECRET");
@@ -148,6 +216,16 @@ Deno.serve(async (req) => {
       return { schoolId: null, uni: null, billing };
     };
 
+    // School stock first: a couple of quick requests.
+    let stock: number | string = 0;
+    try {
+      stock = await syncStoreStock(db, (uni, name) =>
+        byUni.get(uni)?.id ?? byName.get(schoolKey(name))?.id ?? aliasByNorm.get(norm(name)) ?? null);
+    } catch (e) {
+      stock = "failed: " + (e instanceof Error ? e.message : (e as { message?: string })?.message || String(e)).slice(0, 120);
+      console.error("store stock sync", stock);
+    }
+
     let fetched = 0, removed = 0, done = false;
     while (Date.now() - started < BUDGET_MS) {
       const res = await wooGet("orders", {
@@ -193,7 +271,8 @@ Deno.serve(async (req) => {
         for (const li of o.line_items || []) {
           const name = String(li.name || "").slice(0, 120);
           lineRows.push({ order_id: Number(o.id), line_no: ++n, name, product_id: matchProduct(name, products),
-            qty: num(li.quantity), net: round2(num(li.total)), tax: share(num(li.total)), term: rentalTerm(li) });
+            qty: num(li.quantity), net: round2(num(li.total)), tax: share(num(li.total)), term: rentalTerm(li),
+            woo_product_id: Number(li.product_id) || 0, addons: upgradeAddons(li) });
         }
         for (const f of otherFees) {
           const v = num(f.total);
@@ -238,7 +317,7 @@ Deno.serve(async (req) => {
     } else {
       await db.rpc("sync_state_set", { p_name: "woo_orders", p_value: { from, since, page, runStart, doneAt: state.doneAt } });
     }
-    return Response.json({ done, fetched, removed, filled, page: done ? null : page });
+    return Response.json({ done, fetched, removed, filled, stock, page: done ? null : page });
   } catch (e) {
     const msg = e instanceof Error ? e.message : (e as { message?: string })?.message || String(e);
     console.error("sync-orders failed:", msg);

@@ -1288,6 +1288,43 @@
     });
   }
 
+  /* ---- Rental stock at each school (the Inventory Sync sheet's Sync tab, now read from WooCommerce) ---- */
+  // stockStatus_ in Code.gs, fed the same status words the sheet wrote.
+  function sheetStatus(inStock, ordered, tracked, hasStock) {
+    if (!tracked) return { raw: 'Demand only', status: 'Check' };
+    if (!hasStock) return { raw: 'No school match', status: 'Check' };
+    if (inStock == null) return { raw: 'Not typically stocked', status: 'Check' };
+    var coverage = ordered > 0 ? Math.round(inStock / ordered * 100) : 100;
+    return coverage < 40 ? { raw: coverage < 15 ? 'Restock now' : 'Restock soon', status: 'Critical' } : { raw: 'OK', status: 'Healthy' };
+  }
+
+  /** Map of school name to { products, ordered, inStock, stockStatus }, like the snapshot's fields. */
+  function schoolStock(appNames) {
+    return Promise.all([rpc('school_stock'), loadSchools()]).then(function (r) {
+      var nameOf = {};
+      r[1].list.forEach(function (s) { nameOf[s.id] = appName(s, appNames || []); });
+      var out = {};
+      r[0].forEach(function (x) {
+        var school = (x.school_id && nameOf[x.school_id]) || x.school_name;
+        if (!school) return;
+        var ordered = Number(x.ordered) || 0, inStock = x.in_stock == null ? null : Number(x.in_stock);
+        if (!ordered && inStock == null) return;
+        var st = sheetStatus(inStock, ordered, x.category !== 'Loft Configuration', x.has_stock);
+        var e = out[school] = out[school] || { name: school, products: [], ordered: 0, inStock: 0 };
+        e.products.push({ label: x.category, ordered: ordered, inStock: inStock, status: st.status, note: st.raw });
+        e.ordered += ordered;
+        if (inStock != null) e.inStock += inStock;
+      });
+      var order = ['Critical', 'Check', 'Low', 'Healthy'];
+      Object.keys(out).forEach(function (k) {
+        var e = out[k];
+        e.products.sort(function (a, b) { return order.indexOf(a.status) - order.indexOf(b.status) || b.ordered - a.ordered; });
+        e.stockStatus = order.filter(function (s) { return e.products.some(function (p) { return p.status === s; }); })[0] || null;
+      });
+      return out;
+    });
+  }
+
   var FINANCE_ACTIONS = { salesTax: salesTax, saveTaxState: saveTaxState, logFiling: logFiling, yearEnd: yearEnd, syncSales: syncSales, saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
   /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
   function finance(action, payload, appNames) {
@@ -1298,6 +1335,7 @@
 
   window.PangiaDB = {
     loadInventory: loadInventory,
+    schoolStock: schoolStock,
     season: season,
     restock: restock,
     inventoryForSchool: inventoryForSchool,
