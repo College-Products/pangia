@@ -588,7 +588,264 @@
     });
   }
 
+  /* ---- Finance: lease billing, invoices, exemptions (apiFinance_ and friends in Code.gs) ---- */
+  var BILL_FREQUENCIES = { 'Monthly': 1, 'Quarterly': 3, 'Per semester': 6, 'Annual': 12, 'One-time': 0 };
+  var PAYMENT_TERMS = { 'Due on receipt': 0, 'Net 15': 15, 'Net 30': 30, 'Net 45': 45, 'Net 60': 60 };
+  var INVOICE_STATUSES = ['Draft', 'Ready', 'In QuickBooks', 'Paid', 'Void'];
+  var EXEMPT_STATUSES = ['Exempt', 'Requested', 'Not exempt'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function txt(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max); }
+  function money(v) { var n = Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? Math.round(n * 100) / 100 : 0; }
+  function isYmd(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
+  function ymdOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function dateOf(s) { return isYmd(s) ? new Date(s + 'T00:00:00') : null; }
+  function addMonths(d, n) {
+    var x = new Date(d.getTime()), day = x.getDate();
+    x.setDate(1); x.setMonth(x.getMonth() + n);
+    x.setDate(Math.min(day, new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate()));
+    return x;
+  }
+  function periodLabel(freq, d) {
+    if (freq === 'Monthly') return MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+    if (freq === 'Quarterly') return 'Quarter from ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+    if (freq === 'Per semester') return (d.getMonth() >= 5 ? 'Fall ' : 'Spring ') + d.getFullYear();
+    if (freq === 'Annual') return d.getFullYear() + '-' + String(d.getFullYear() + 1).slice(2) + ' year';
+    return 'One-time';
+  }
+  /** leaseDue_: lease invoices billed within 30 days or already past, not yet invoiced. */
+  function leaseDue(terms, invoices) {
+    var done = {};
+    invoices.forEach(function (i) { if (i.termsId && i.status !== 'Void') done[i.termsId + '|' + i.period] = true; });
+    var horizon = new Date(Date.now() + 30 * 86400000), out = [];
+    terms.forEach(function (t) {
+      var d = dateOf(t.firstBill), end = dateOf(t.end);
+      if (!d || !t.amount) return;
+      var step = BILL_FREQUENCIES[t.frequency];
+      for (var n = 0; n < 240; n++) {
+        if (d > horizon || (end && d > end)) break;
+        var period = periodLabel(t.frequency, d);
+        if (!done[t.id + '|' + period]) out.push({ termsId: t.id, school: t.school, period: period, billDate: ymdOf(d), amount: t.amount, frequency: t.frequency, late: d < new Date() });
+        if (!step) break;
+        d = addMonths(d, step);
+      }
+    });
+    return out.sort(function (a, b) { return a.billDate.localeCompare(b.billDate); });
+  }
+
+  function invoiceFromRow(r, nameOf) {
+    return {
+      id: r.id, ref: r.ref, school: (r.school_id && nameOf[r.school_id]) || r.school_name, customer: r.customer || '', type: r.type, po: r.po || '',
+      date: r.invoice_date || '', due: r.due_date || '', terms: r.terms, lines: r.lines || [], subtotal: Number(r.subtotal), taxable: r.taxable,
+      taxRate: Number(r.tax_rate), tax: Number(r.tax), total: Number(r.total), status: r.status, qbNumber: r.qb_number || '',
+      sentAt: r.sent_at || '', paidAt: r.paid_at || '', memo: r.memo || '', period: r.period || '', termsId: r.terms_id || '',
+      createdAt: r.created_at || '', createdBy: r.created_by_name || '', updatedAt: r.updated_at || ''
+    };
+  }
+
+  /** Resolves to the same shape as apiFinance_. */
+  function loadFinance(appNames) {
+    appNames = appNames || [];
+    return loadSchools().then(function (schools) {
+      var nameOf = {};
+      schools.list.forEach(function (s) { nameOf[s.id] = appName(s, appNames); });
+      return Promise.all([
+        db().from('contracts').select('id, school_id, start_date, end_date, contract_type').eq('contract_type', 'Lease').not('start_date', 'is', null).not('end_date', 'is', null),
+        db().from('billing_terms').select('*'),
+        db().from('invoices').select('*'),
+        db().from('billing_customers').select('*'),
+        db().from('tax_exemptions').select('*')
+      ]).then(function (r) {
+        r.forEach(function (x) { if (x.error) throw fail(x.error); });
+        var leaseById = {};
+        var leases = r[0].data.map(function (c) {
+          var st = contractStatus(c.start_date, c.end_date);
+          var l = { key: c.id, school: nameOf[c.school_id] || '', start: c.start_date, end: c.end_date, status: st ? st.status : 'Incomplete' };
+          leaseById[c.id] = l;
+          return l;
+        }).sort(function (a, b) { return String(b.end).localeCompare(String(a.end)); });
+        var terms = r[1].data.map(function (t) {
+          var l = leaseById[t.contract_id] || {};
+          return { id: t.id, contractKey: t.contract_id, school: nameOf[t.school_id] || l.school || '', start: l.start || '', end: l.end || '', amount: Number(t.amount),
+            frequency: t.frequency, firstBill: t.first_bill, terms: t.terms, item: t.item, po: t.po || '', memo: t.memo || '', updatedAt: t.updated_at };
+        });
+        var invoices = r[2].data.map(function (i) { return invoiceFromRow(i, nameOf); })
+          .sort(function (a, b) { return String(b.date).localeCompare(String(a.date)) || b.ref.localeCompare(a.ref); });
+        var customers = r[3].data.map(function (c) {
+          return { school: nameOf[c.school_id] || '', qbName: c.qb_name || '', billToName: c.bill_to_name || '', billToEmail: c.bill_to_email || '', terms: c.default_terms || '' };
+        });
+        var exemptions = r[4].data.map(function (e) {
+          return { id: e.id, school: (e.school_id && nameOf[e.school_id]) || e.school_name, state: e.state || '', status: e.status, link: e.certificate_link || '',
+            number: e.exemption_number || '', expires: e.expires || '', notes: e.notes || '', updatedAt: e.updated_at };
+        });
+        return {
+          leases: leases, terms: terms, invoices: invoices, due: leaseDue(terms, invoices), customers: customers, exemptions: exemptions,
+          options: { frequencies: Object.keys(BILL_FREQUENCIES), terms: Object.keys(PAYMENT_TERMS), statuses: INVOICE_STATUSES, exemptStatuses: EXEMPT_STATUSES }
+        };
+      });
+    });
+  }
+
+  /** financeForSchool_: a school page's billing card. */
+  function financeForSchool(name, appNames) {
+    return loadFinance(appNames).then(function (f) {
+      var k = norm(name);
+      return {
+        exemption: f.exemptions.filter(function (e) { return norm(e.school) === k; })[0] || null,
+        invoices: f.invoices.filter(function (i) { return norm(i.school) === k; }).slice(0, 8),
+        terms: f.terms.filter(function (t) { return norm(t.school) === k; })
+      };
+    });
+  }
+
+  function userId() { return db().auth.getUser().then(function (u) { return u.data && u.data.user ? u.data.user.id : null; }); }
+  function check(res, fallback) {
+    if (res.error) throw fail(res.error, fallback);
+    return res;
+  }
+
+  /** apiSaveInvoice_. Finance and Managers (the database enforces it). */
+  function saveInvoice(payload, appNames) {
+    var lines = (Array.isArray(payload.lines) ? payload.lines : []).slice(0, 40).map(function (l) {
+      return { item: txt(l.item, 80), description: txt(l.description, 300), qty: Math.max(0, Number(l.qty) || 0), rate: money(l.rate) };
+    }).filter(function (l) { return (l.item || l.description) && l.qty > 0; });
+    var school = txt(payload.school, 200);
+    if (!school) return Promise.reject(new Error('Pick the school or customer.'));
+    if (!lines.length) return Promise.reject(new Error('Add at least one line with a quantity.'));
+    var id = txt(payload.id, 64);
+    return Promise.all([loadSchools(), userId(), id ? db().from('invoices').select('*').eq('id', id).maybeSingle() : Promise.resolve({ data: null })]).then(function (r) {
+      check(r[2]);
+      var prev = r[2].data;
+      if (id && !prev) throw new Error('That invoice was not found. Reload and try again.');
+      var status = INVOICE_STATUSES.indexOf(payload.status) !== -1 ? payload.status : (prev ? prev.status : 'Draft');
+      var terms = PAYMENT_TERMS.hasOwnProperty(payload.terms) ? payload.terms : 'Net 30';
+      var date = isYmd(payload.date) ? payload.date : ymdOf(new Date());
+      var row = {
+        school_id: schoolIdFor(school, r[0]), school_name: school, customer: txt(payload.customer, 120) || school,
+        type: ['Lease payment', 'Service'].indexOf(payload.type) !== -1 ? payload.type : 'Product sale', po: txt(payload.po, 60) || null,
+        invoice_date: date, terms: terms, lines: lines, taxable: !!payload.taxable,
+        tax_rate: Math.max(0, Math.min(30, Number(payload.taxRate) || 0)), status: status, qb_number: txt(payload.qbNumber, 40) || null,
+        memo: txt(payload.memo, 500) || null,
+        period: prev ? prev.period : (txt(payload.period, 60) || null), terms_id: prev ? prev.terms_id : (txt(payload.termsId, 64) || null),
+        sent_at: prev ? prev.sent_at : null, paid_at: prev ? prev.paid_at : null
+      };
+      row.due_date = isYmd(payload.due) ? payload.due : ymdOf(new Date(dateOf(date).getTime() + PAYMENT_TERMS[terms] * 86400000));
+      var today = ymdOf(new Date());
+      if (status === 'In QuickBooks' && !row.sent_at) row.sent_at = today;
+      if (status === 'Paid') { if (!row.paid_at) row.paid_at = today; if (!row.sent_at) row.sent_at = row.paid_at; }
+      if (status !== 'Paid') row.paid_at = null;
+      row.subtotal = Math.round(lines.reduce(function (a, l) { return a + l.qty * l.rate; }, 0) * 100) / 100;
+      row.tax = row.taxable ? Math.round(row.subtotal * row.tax_rate) / 100 : 0;
+      row.total = Math.round((row.subtotal + row.tax) * 100) / 100;
+      var write;
+      if (prev) write = db().from('invoices').update(row).eq('id', id).select('id');
+      else {
+        row.created_by = r[1];
+        write = db().from('invoices').insert(row).select('id');
+      }
+      return write.then(function (res) {
+        if (res.error && res.error.code === '23505') throw new Error('That lease invoice was already prepared.');
+        if (res.error || !res.data || !res.data.length) throw fail(res.error, 'Only Managers and Finance can edit invoices.');
+        return loadFinance(appNames);
+      });
+    });
+  }
+
+  /** apiPrepareLeaseInvoice_: turns a due lease period into a Draft invoice. */
+  function prepareLeaseInvoice(payload, appNames) {
+    return loadFinance(appNames).then(function (fin) {
+      var due = fin.due.filter(function (d) { return d.termsId === payload.termsId && d.period === payload.period; })[0];
+      if (!due) throw new Error('That lease invoice was already prepared, or is not due yet.');
+      var t = fin.terms.filter(function (x) { return x.id === due.termsId; })[0];
+      var cust = fin.customers.filter(function (c) { return norm(c.school) === norm(t.school); })[0] || {};
+      var ex = fin.exemptions.filter(function (e) { return norm(e.school) === norm(t.school); })[0];
+      return saveInvoice({
+        school: t.school, customer: cust.qbName || t.school, type: 'Lease payment', po: t.po, date: due.billDate, terms: cust.terms || t.terms,
+        lines: [{ item: t.item || 'Lease payment', description: t.school + ' lease, ' + due.period, qty: 1, rate: t.amount }],
+        taxable: !!(ex && ex.status === 'Not exempt'), taxRate: 0, status: 'Draft', memo: t.memo, period: due.period, termsId: t.id
+      }, appNames);
+    });
+  }
+
+  /** apiSaveBillingTerms_. payload.contractKey is the Supabase contract id. */
+  function saveBillingTerms(payload, appNames) {
+    var amount = money(payload.amount);
+    if (!(amount > 0)) return Promise.reject(new Error('Enter the amount billed each period.'));
+    if (!isYmd(payload.firstBill)) return Promise.reject(new Error('Pick the first bill date.'));
+    return Promise.all([db().from('contracts').select('id, school_id, contract_type').eq('id', payload.contractKey).maybeSingle(), userId()]).then(function (r) {
+      check(r[0]);
+      var c = r[0].data;
+      if (!c || c.contract_type !== 'Lease') throw new Error('That lease contract was not found. Reload and try again.');
+      return db().from('billing_terms').upsert({
+        contract_id: c.id, school_id: c.school_id, amount: amount,
+        frequency: BILL_FREQUENCIES.hasOwnProperty(payload.frequency) ? payload.frequency : 'Annual', first_bill: payload.firstBill,
+        terms: PAYMENT_TERMS.hasOwnProperty(payload.terms) ? payload.terms : 'Net 30', item: txt(payload.item, 80) || 'Lease payment',
+        po: txt(payload.po, 60) || null, memo: txt(payload.memo, 300) || null, updated_by: r[1]
+      }, { onConflict: 'contract_id' }).select('id');
+    }).then(function (res) {
+      if (res.error || !res.data || !res.data.length) throw fail(res.error, 'Only Managers and Finance can set billing terms.');
+      return loadFinance(appNames);
+    });
+  }
+
+  /** apiSaveCustomer_: QuickBooks name and bill-to details for a school. */
+  function saveCustomer(payload, appNames) {
+    var school = txt(payload.school, 200);
+    if (!school) return Promise.reject(new Error('Pick a school.'));
+    var email = txt(payload.billToEmail, 200);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Promise.reject(new Error('Please enter a valid email address.'));
+    return Promise.all([loadSchools(), userId()]).then(function (r) {
+      var sid = schoolIdFor(school, r[0]);
+      if (!sid) throw new Error('That school is not in the Supabase directory yet.');
+      var row = { school_id: sid, qb_name: txt(payload.qbName, 120) || null, bill_to_email: email || null,
+        default_terms: PAYMENT_TERMS.hasOwnProperty(payload.terms) ? payload.terms : null, updated_by: r[1] };
+      // The lease billing form doesn't ask for the bill-to name, so keep the one on file.
+      if (payload.billToName !== undefined) row.bill_to_name = txt(payload.billToName, 120) || null;
+      return db().from('billing_customers').upsert(row).select('school_id');
+    }).then(function (res) {
+      if (res.error || !res.data || !res.data.length) throw fail(res.error, 'Only Managers and Finance can edit billing details.');
+      return loadFinance(appNames);
+    });
+  }
+
+  /** apiSaveExemption_: one certificate per school. */
+  function saveExemption(payload, appNames) {
+    var school = txt(payload.school, 200);
+    if (!school) return Promise.reject(new Error('Pick a school.'));
+    var link = txt(payload.link, 1500);
+    if (link && !/^https:\/\//i.test(link)) return Promise.reject(new Error('The certificate link must start with https://'));
+    return Promise.all([loadSchools(), userId()]).then(function (r) {
+      var row = {
+        school_id: schoolIdFor(school, r[0]), school_name: school, state: txt(payload.state, 40) || null,
+        status: EXEMPT_STATUSES.indexOf(payload.status) !== -1 ? payload.status : 'Requested', certificate_link: link || null,
+        exemption_number: txt(payload.number, 60) || null, expires: isYmd(payload.expires) ? payload.expires : null,
+        notes: txt(payload.notes, 500) || null, updated_by: r[1]
+      };
+      var id = txt(payload.id, 64);
+      if (id) return db().from('tax_exemptions').update(row).eq('id', id).select('id');
+      // No id: update this school's certificate if there is one, like Code.gs.
+      return db().from('tax_exemptions').select('id, school_name').then(function (all) {
+        check(all);
+        var hit = all.data.filter(function (e) { return e.school_name.toLowerCase() === school.toLowerCase() || norm(e.school_name) === norm(school); })[0];
+        return hit ? db().from('tax_exemptions').update(row).eq('id', hit.id).select('id') : db().from('tax_exemptions').insert(row).select('id');
+      });
+    }).then(function (res) {
+      if (res.error || !res.data || !res.data.length) throw fail(res.error, 'Only Managers and Finance can edit tax exemptions.');
+      return loadFinance(appNames);
+    });
+  }
+
+  var FINANCE_ACTIONS = { saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
+  /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
+  function finance(action, payload, appNames) {
+    if (action === 'finance') return loadFinance(appNames);
+    if (!FINANCE_ACTIONS[action]) return Promise.reject(new Error('Unknown Finance action: ' + action));
+    return FINANCE_ACTIONS[action](payload || {}, appNames);
+  }
+
   window.PangiaDB = {
+    finance: finance,
+    financeForSchool: financeForSchool,
     loadProducts: loadProducts,
     saveProduct: saveProduct,
     loadStorage: loadStorage,

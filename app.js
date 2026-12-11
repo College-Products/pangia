@@ -1052,6 +1052,10 @@
           if (can('storage.edit')) res.storageHistory = h.storage || [];
         }, function (err) { console.warn('Supabase history failed', err.detail || err); }));
       }
+      if (can('finance')) {
+        work.push(PangiaDB.financeForSchool(name, dbAppNames()).then(function (b) { res.billing = b; },
+          function (err) { console.warn('Supabase billing failed', err.detail || err); }));
+      }
       if (can('storage')) {
         work.push(PangiaDB.loadStorage(dbAppNames(), dbStorageCaps()).then(function (list) {
           res.storage = list.filter(function (st) { return norm(st.school) === norm(name); });
@@ -2174,7 +2178,12 @@
 
   function loadFinance(force) {
     if (state.fin && !force) return Promise.resolve(state.fin);
-    return api('finance').then(function (f) { state.fin = f; return f; });
+    return finApi('finance').then(function (f) { state.fin = f; return f; });
+  }
+
+  // Lease billing, invoices and exemptions run on Supabase when it's on. Sales tax and year-end still come from Apps Script.
+  function finApi(action, payload) {
+    return useDb() ? PangiaDB.finance(action, payload, dbAppNames()) : api(action, payload);
   }
 
   function viewFinance(query) {
@@ -2472,7 +2481,7 @@
 
   function finSave(action, payload, btn, label, msg) {
     btn.disabled = true; btn.textContent = 'Saving...';
-    return api(action, payload).then(function (f) {
+    return finApi(action, payload).then(function (f) {
       state.fin = f;
       closeModal();
       toast(msg);
@@ -3598,12 +3607,12 @@
       var si = (state.fin.invoices || []).filter(function (x) { return x.id === el.getAttribute('data-id'); })[0];
       if (!si) return;
       el.disabled = true;
-      return api('saveInvoice', Object.assign({}, si, { status: el.getAttribute('data-status') })).then(function (f) { state.fin = f; paintFinance(); toast(si.ref + ' marked ' + el.getAttribute('data-status')); })
+      return finApi('saveInvoice', Object.assign({}, si, { status: el.getAttribute('data-status') })).then(function (f) { state.fin = f; paintFinance(); toast(si.ref + ' marked ' + el.getAttribute('data-status')); })
         .catch(function (err) { el.disabled = false; if (err.code !== 'auth_expired') toast(err.message, true); });
     }
     if (name === 'prepare-lease' && el) {
       el.disabled = true; el.textContent = 'Preparing...';
-      return api('prepareLeaseInvoice', { termsId: el.getAttribute('data-terms'), period: el.getAttribute('data-period') }).then(function (f) {
+      return finApi('prepareLeaseInvoice', { termsId: el.getAttribute('data-terms'), period: el.getAttribute('data-period') }).then(function (f) {
         state.fin = f; state.finTab = 'invoices'; state.finStatus = 'Open'; paintFinance(); toast('Draft invoice created. Check it, then mark it Ready.');
       }).catch(function (err) { el.disabled = false; el.textContent = 'Prepare'; if (err.code !== 'auth_expired') toast(err.message, true); });
     }
@@ -3872,7 +3881,7 @@
       var tb = form.querySelector('[type="submit"]');
       var cust = { school: form.getAttribute('data-school'), qbName: te.qbName.value.trim(), billToEmail: te.billToEmail.value.trim(), terms: tp.terms };
       tb.disabled = true; tb.textContent = 'Saving...';
-      return api('saveCustomer', cust).then(function () { tb.disabled = false; return finSave('saveBillingTerms', tp, tb, 'Save billing', 'Lease billing saved'); })
+      return finApi('saveCustomer', cust).then(function () { tb.disabled = false; return finSave('saveBillingTerms', tp, tb, 'Save billing', 'Lease billing saved'); })
         .catch(function (err) { tb.disabled = false; tb.textContent = 'Save billing'; if (err.code !== 'auth_expired') toast(err.message, true); });
     }
     if (form.id === 'shipment-form') {
