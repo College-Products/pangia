@@ -3375,6 +3375,8 @@
 
   var KNOWN_ROUTES = ['', 'school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season'];
   function noteWord() {
+    // Dropped in the Supabase version. Delete this page's code at the switch-over.
+    if (useDb()) return '';
     var h = location.hash.replace(/^#\/?/, '');
     return /^[a-z0-9]{4,40}$/i.test(h) && KNOWN_ROUTES.indexOf(h.toLowerCase()) === -1 ? h : '';
   }
