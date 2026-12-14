@@ -1308,7 +1308,8 @@
         var school = (x.school_id && nameOf[x.school_id]) || x.school_name;
         if (!school) return;
         var ordered = Number(x.ordered) || 0, inStock = x.in_stock == null ? null : Number(x.in_stock);
-        if (!ordered && inStock == null) return;
+        // Like the sheet: only products ordered this year get a row.
+        if (!ordered) return;
         var st = sheetStatus(inStock, ordered, x.category !== 'Loft Configuration', x.has_stock);
         var e = out[school] = out[school] || { name: school, products: [], ordered: 0, inStock: 0 };
         e.products.push({ label: x.category, ordered: ordered, inStock: inStock, status: st.status, note: st.raw });
