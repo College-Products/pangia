@@ -20,7 +20,7 @@
   function db() {
     if (!client) {
       client = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_PUBLISHABLE_KEY, {
-        auth: { persistSession: true, autoRefreshToken: true, storageKey: 'pangia_sb' }
+        auth: { persistSession: true, autoRefreshToken: true, storageKey: 'pangia_sb', flowType: 'pkce', detectSessionInUrl: true }
       });
     }
     return client;
@@ -64,6 +64,61 @@
         if (res.error) throw fail(res.error, 'Supabase sign-in failed. Check that Google sign-in is turned on in Supabase.');
         return res.data.session;
       });
+  }
+
+  /** Emails a one-time sign-in link. Says the same thing whether or not the email is on the team, so it can't be used to check who is. */
+  function sendSignInLink(email) {
+    var e = String(email || '').trim().toLowerCase();
+    if (!/^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(e)) return Promise.reject(new Error('Enter a valid email address.'));
+    return db().auth.signInWithOtp({ email: e, options: { emailRedirectTo: location.origin + location.pathname } }).then(function (res) {
+      if (!res.error) return true;
+      if (res.error.status === 429) throw new Error('Too many links were requested. Wait a few minutes and try again.');
+      if (res.error.status === 403 || /not set up/i.test(res.error.message || '')) return true;
+      throw fail(res.error, 'The sign-in link could not be sent. Please try again.');
+    });
+  }
+
+  // Fields School Admins (and Managers) can edit on the Registered Info tab. Same as REG_FIELDS in Code.gs.
+  var REG_FIELDS = [
+    { key: 'office', label: 'Office name', type: 'text', max: 200 },
+    { key: 'contact', label: 'Primary contact', type: 'text', max: 120 },
+    { key: 'title', label: 'Title', type: 'text', max: 120 },
+    { key: 'email', label: 'Email', type: 'email', max: 200 },
+    { key: 'phone', label: 'Phone', type: 'text', max: 40 },
+    { key: 'address', label: 'Mailing address for print materials', type: 'text', max: 400 },
+    { key: 'moveIn', label: 'Fall move-in', type: 'date', max: 10 },
+    { key: 'moveOut', label: 'Spring move-out', type: 'date', max: 10 },
+    { key: 'notes', label: 'Notes for College Products', type: 'text', max: 1500 }
+  ];
+
+  /**
+   * Start-up data for someone signed in by email link, built from Supabase instead of Apps Script.
+   * School Admins only for now. Staff keep signing in with Google until the switch-over.
+   */
+  function startFromDb() {
+    return Promise.all([
+      rpc('my_access'),
+      db().from('schools').select('id, name, cm_log_url, delivery_log_url, collection_log_url').order('name'),
+      db().auth.getUser()
+    ]).then(function (r) {
+      var email = (((r[2].data || {}).user) || {}).email || '';
+      var a = r[0];
+      if (!a) { var na = new Error('This email is not set up in Pangia.'); na.code = 'not_authorized'; na.email = email; throw na; }
+      if (a.role !== 'school_admin') { var st = new Error('Staff sign in with Google for now.'); st.code = 'use_google'; throw st; }
+      if (r[1].error) throw fail(r[1].error);
+      schoolsCache = null;
+      return {
+        user: { email: a.email || email, name: a.name || a.email || email, role: 'School Admin', picture: '' },
+        caps: a.caps || [],
+        schools: r[1].data.map(function (s) {
+          return { name: s.name, key: norm(s.name), cmLogUrl: s.cm_log_url || '', deliveryLogUrl: s.delivery_log_url || '', collectionLogUrl: s.collection_log_url || '', products: [] };
+        }),
+        activity: [],
+        contacts: [],
+        regFields: REG_FIELDS,
+        builtAt: new Date().toISOString()
+      };
+    });
   }
 
   function hasSession() {
@@ -1681,6 +1736,8 @@
     loadActivity: loadActivity,
     loadTeam: loadTeam,
     loadSchoolLogs: loadSchoolLogs,
+    sendSignInLink: sendSignInLink,
+    startFromDb: startFromDb,
     saveTeamMember: saveTeamMember,
     logActivity: logActivity,
     saveAddonStock: saveAddonStock,

@@ -479,6 +479,7 @@
   }
 
   function boot() {
+    if (useDb() && !state.token) return bootFromDb();
     showSplash();
     var ready = useDb() ? PangiaDB.hasSession() : Promise.resolve(true);
     ready.then(function (ok) {
@@ -494,6 +495,21 @@
     }).catch(function (err) {
       if (err.code === 'not_authorized') renderNoAccess(err.email);
       else if (err.code !== 'auth_expired') renderError(err.message);
+    });
+  }
+
+  // Signed in by email link (school staff): start up from Supabase only, with no Apps Script call.
+  function bootFromDb() {
+    showSplash();
+    try { if (/[?&]code=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* ignore */ }
+    PangiaDB.startFromDb().then(withDb).then(function (d) {
+      state.data = d;
+      state.schoolCache = {};
+      renderRoute();
+    }).catch(function (err) {
+      if (err.code === 'not_authorized') { PangiaDB.signOut(); renderNoAccess(err.email); }
+      else if (err.code === 'use_google') renderSignIn('Your College Products team account signs in with Google.');
+      else renderError(err.message);
     });
   }
 
@@ -763,6 +779,9 @@
       '<p class="sub">Use the Google account College Products has on file for you. We\'ll open the right view for your role.</p></div>' +
       (note ? '<div class="badge b-warn" style="white-space:normal;justify-content:center">' + esc(note) + '</div>' : '') +
       '<div id="gsi-btn"><span class="small muted">Loading Google Sign-In...</span></div>' +
+      (useDb() ? '<form class="form" id="link-form" novalidate style="gap:8px"><div class="field"><label for="link-email">School staff: get a sign-in link by email</label>' +
+        '<input id="link-email" name="email" type="email" autocomplete="email" maxlength="200" placeholder="you@school.edu"></div>' +
+        '<button type="submit" class="btn">' + icon('mail', 16, 2) + 'Email me a link</button></form>' : '') +
       '<div class="note">' + icon('lock') + '<span>You\'ll only see the schools assigned to you. School Admins can update their school\'s registered information.</span></div>' +
       '</div></section></div>';
     showGsiButton(true);
@@ -4193,6 +4212,19 @@
       if (xp.link && !/^https:\/\//i.test(xp.link)) { toast('The certificate link must start with https://', true); return; }
       return finSave('saveExemption', xp, form.querySelector('[type="submit"]'), 'Save', 'Exemption saved');
     }
+    if (form.id === 'link-form') {
+      e.preventDefault();
+      var lbtn = form.querySelector('[type="submit"]');
+      var lmail = form.elements.email.value.trim();
+      lbtn.disabled = true; lbtn.textContent = 'Sending...';
+      PangiaDB.sendSignInLink(lmail).then(function () {
+        form.innerHTML = '<div class="badge b-good" style="white-space:normal;justify-content:center">If ' + esc(lmail) + ' is set up in Pangia, a sign-in link is on its way. Open it on this device.</div>';
+      }).catch(function (err) {
+        lbtn.disabled = false; lbtn.innerHTML = icon('mail', 16, 2) + 'Email me a link';
+        toast(err.message, true);
+      });
+      return;
+    }
     if (form.id === 'person-form') {
       e.preventDefault();
       var pe = form.elements;
@@ -4398,6 +4430,7 @@
     var saved = null;
     try { saved = sessionStorage.getItem('pangia_token'); } catch (e) { /* ignore */ }
     if (saved && tokenValid(saved)) { state.token = saved; boot(); }
+    else if (useDb()) PangiaDB.hasSession().then(function (ok) { if (ok) bootFromDb(); else renderSignIn(); }, function () { renderSignIn(); });
     else renderSignIn();
     waitForGsi(initGsi);
   }
