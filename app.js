@@ -78,6 +78,8 @@
   function schoolHref(name) { return '#/school/' + encodeURIComponent(name); }
   function role() { return state.data ? state.data.user.role : ''; }
   function isManager() { return role() === 'Manager'; }
+  // Managers and Customer Success answer school messages (Supabase only).
+  function canMessage() { return useDb() && (role() === 'Manager' || role() === 'Customer Success'); }
   var TEAM_ROLES = ['Customer Success', 'Sales', 'Finance', 'On-Field'];
   function isTeam() { return TEAM_ROLES.indexOf(role()) !== -1; }
   function can(cap) {
@@ -868,6 +870,7 @@
       nav = navLink('#/', 'home', 'Home', r === 'home') +
         '<span class="nav-label">Directory</span>' +
         navLink('#/schools', 'school', 'Schools', r === 'schools' || r === 'school') +
+        (canMessage() ? navLink('#/messages', 'mail', 'Messages', r === 'messages') : '') +
         (can('onboarding') ? navLink('#/onboarding', 'clip', 'Onboarding', r === 'onboarding') : '') +
         (can('contacts') ? navLink('#/contacts', 'users', 'Contacts', r === 'contacts', reviewCount ? '<span class="count">' + reviewCount + '</span>' : '') : '') +
         (can('contract.docs') ? navLink('#/contracts', 'file', 'Contracts', r === 'contracts', renewCount ? '<span class="count">' + renewCount + '</span>' : '') : '') +
@@ -929,7 +932,7 @@
       h = h.slice(0, qIndex);
     }
     var parts = h.split('/');
-    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding', 'users-roles'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
+    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding', 'users-roles', 'messages'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
     if (parts[0] === 'school' && parts[1]) return { name: 'school', school: decodeURIComponent(parts.slice(1).join('/')), query: query };
     if (parts[0] === 'logs' && LOG_NAMES[parts[1]]) return { name: 'logs', type: parts[1], query: query };
     if (parts[0] === 'schools' && can('directory')) return { name: 'schools', query: query };
@@ -941,6 +944,7 @@
     if (parts[0] === 'inventory' && can('inventory')) return { name: 'inventory', query: query };
     if (parts[0] === 'onboarding' && can('onboarding')) return { name: 'onboarding', query: query };
     if (parts[0] === 'users-roles' && useDb() && isManager()) return { name: 'team', query: query };
+    if (parts[0] === 'messages' && canMessage()) return { name: 'messages', school: parts[1] ? decodeURIComponent(parts.slice(1).join('/')) : '', query: query };
     if (parts[0] === 'season' && (can('logs') || can('inventory'))) return { name: 'season', query: query };
     return { name: 'home', query: query };
   }
@@ -971,6 +975,7 @@
     else if (route.name === 'season') html = viewSeason(route.query);
     else if (route.name === 'onboarding') html = viewOnboarding();
     else if (route.name === 'team') html = viewTeam();
+    else if (route.name === 'messages') html = viewMessages(route.school);
     else if (r === 'Manager') html = viewManagerHome();
     else if (isTeam()) html = viewTeamHome();
     else if (r === 'Campus Manager') html = viewCampusHome();
@@ -988,6 +993,7 @@
     if (route.name === 'season') { loadSeason(); startSeasonRefresh(); }
     if (route.name === 'onboarding') loadOnboarding();
     if (route.name === 'team') loadTeamPage();
+    if (route.name === 'messages') loadMessagesPage(route.school);
     if (route.name === 'home' && r === 'School Admin' && useDb()) loadPortal();
     if (route.name === 'inventory') loadInventory(true).then(paintInventory).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#inv-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
     if (route.name === 'finance') loadFinance(true).then(paintFinance).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#fin-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
@@ -1439,6 +1445,7 @@
       '<div style="display:flex;flex-direction:column;gap:8px"><span class="eyebrow">' + greeting() + ', ' + esc(firstName(d.user.name)) + '</span><h1 class="h1">' + esc(s.name) + '</h1>' +
       '<div class="row" style="gap:8px"><span class="badge b-good">Partner school</span>' + s.products.map(function (p) { return '<span class="badge b-info">' + esc(p.label) + '</span>'; }).join('') + '</div></div></div></header>' +
       (useDb() ? '<div id="portal-body" style="margin-bottom:20px"><div class="grid"><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div></div></div>' : '') +
+      (useDb() ? '<section class="card" style="margin-bottom:20px" aria-labelledby="msg-h"><div class="card-head"><h2 id="msg-h">Messages</h2><span class="hint">Your conversation with College Products</span></div>' + threadBox(s.name, 'school') + '</section>' : '') +
       '<div class="row" style="align-items:flex-start;gap:20px">' +
       '<section class="card" style="flex:2 1 520px;padding:28px" aria-labelledby="reg-h"><div class="card-head" style="align-items:flex-start;flex-wrap:wrap">' +
       '<div style="display:flex;flex-direction:column;gap:6px"><h2 id="reg-h" style="font-family:var(--display);font-size:20px;font-weight:800">Registered information</h2>' +
@@ -1460,6 +1467,7 @@
     var s = state.data && state.data.schools[0];
     var box = $('#portal-body');
     if (!s || !box) return;
+    loadThreadInto(s.name, 'school');
     PangiaDB.portalData(s.name).then(function (p) {
       var b = $('#portal-body');
       if (b) b.innerHTML = portalCards(p);
@@ -1531,6 +1539,65 @@
       }
     }
     return '<div class="grid">' + season + stock + contract + invoices + kit + '</div>';
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Messages: one conversation per school (Supabase only)            */
+  /* ---------------------------------------------------------------- */
+
+  // The conversation box. mine is 'school' for School Admins and 'team' for our staff.
+  function threadBox(school, mine) {
+    var placeholder = mine === 'school' ? 'Write to College Products' : 'Reply to ' + school;
+    return '<div class="stack" style="gap:14px"><div id="thread" class="thread" style="display:flex;flex-direction:column;gap:12px;max-height:460px;overflow:auto;padding:4px 2px" aria-live="polite"><div class="skel" style="height:80px"></div></div>' +
+      '<form id="msg-form" data-school="' + esc(school) + '" data-side="' + mine + '" style="display:flex;flex-direction:column;gap:8px">' +
+      '<label class="sr-only" for="msg-body">Message</label><textarea id="msg-body" name="body" rows="3" maxlength="4000" required placeholder="' + esc(placeholder) + '"></textarea>' +
+      '<div class="row" style="justify-content:space-between;align-items:center"><span class="small muted">' + (mine === 'school' ? 'Our team gets an email and replies here.' : 'School Admins at this school get an email.') + '</span>' +
+      '<button type="submit" class="btn primary">' + icon('mail', 16, 2) + 'Send</button></div></form></div>';
+  }
+
+  function paintThread(rows, mine) {
+    var box = $('#thread');
+    if (!box) return;
+    if (!rows.length) { box.innerHTML = '<div class="empty">No messages yet. ' + (mine === 'school' ? 'Questions about deliveries, pickups or invoices? Ask here.' : 'Start the conversation below.') + '</div>'; return; }
+    box.innerHTML = rows.map(function (m) {
+      var me = m.side === mine;
+      var who = m.side === 'team' ? (m.author || 'College Products') + (mine === 'school' ? ' · College Products' : '') : (m.author || 'School staff');
+      return '<div style="display:flex;flex-direction:column;align-items:' + (me ? 'flex-end' : 'flex-start') + ';gap:4px">' +
+        '<span class="small muted">' + esc(who) + ' · <span title="' + esc(fmtDate(m.at, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + '">' + esc(relTime(m.at)) + '</span></span>' +
+        '<div style="max-width:80%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;word-break:break-word;background:' + (me ? 'var(--brand, #0b5394);color:#fff' : 'var(--panel-2, rgba(127,127,127,.12))') + '">' + esc(m.body) + '</div></div>';
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function loadThreadInto(school, mine) {
+    return PangiaDB.loadThread(school).then(function (rows) { paintThread(rows, mine); }, function (err) {
+      var b = $('#thread'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
+    });
+  }
+
+  function viewMessages(school) {
+    return '<header class="pagehead"><div class="titles"><h1 class="h1">Messages</h1><p class="sub">Conversations with school housing staff. Newest first.</p></div></header>' +
+      '<div class="row" style="align-items:flex-start;gap:20px">' +
+      '<section class="card" style="flex:1 1 300px;gap:4px" aria-label="Schools with messages"><div id="threads"><div class="skel" style="height:240px"></div></div></section>' +
+      '<section class="card" style="flex:2 1 480px" aria-labelledby="msg-h">' +
+      (school ? '<div class="card-head"><h2 id="msg-h">' + esc(school) + '</h2><a href="' + schoolHref(school) + '">School page</a></div>' + threadBox(school, 'team')
+        : '<h2 id="msg-h" class="sr-only">Conversation</h2><div class="empty">Pick a school to read and reply.</div>') + '</section></div>';
+  }
+
+  function loadMessagesPage(school) {
+    PangiaDB.loadThreads(dbAppNames()).then(function (list) {
+      var b = $('#threads');
+      if (!b) return;
+      b.innerHTML = list.length ? list.map(function (t) {
+        var waiting = t.side === 'school';
+        return '<a class="rowlink" href="#/messages/' + encodeURIComponent(t.school) + '"' + (norm(t.school) === norm(school) ? ' aria-current="page"' : '') + '><span class="t"><b>' + esc(t.school) + '</b>' +
+          '<span class="small muted">' + esc((t.author ? t.author + ': ' : '') + t.preview) + '</span></span>' +
+          '<span style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span class="small muted">' + esc(relTime(t.at)) + '</span>' + (waiting ? '<span class="badge b-warn">Needs reply</span>' : '') + '</span></a>';
+      }).join('') : '<div class="empty">No messages yet. When a school writes in, it shows up here.</div>';
+    }, function (err) {
+      var b = $('#threads'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
+    });
+    if (school) loadThreadInto(school, 'team');
   }
 
   /* ---------------------------------------------------------------- */
@@ -4323,6 +4390,25 @@
         form.innerHTML = '<div class="badge b-good" style="white-space:normal;justify-content:center">If ' + esc(lmail) + ' is set up in Pangia, a sign-in link is on its way. Open it on this device.</div>';
       }).catch(function (err) {
         lbtn.disabled = false; lbtn.innerHTML = icon('mail', 16, 2) + 'Email me a link';
+        toast(err.message, true);
+      });
+      return;
+    }
+    if (form.id === 'msg-form') {
+      e.preventDefault();
+      var mbody = form.elements.body.value.trim();
+      var mschool = form.getAttribute('data-school'), mside = form.getAttribute('data-side');
+      if (!mbody) return;
+      var mbtn = form.querySelector('[type="submit"]');
+      mbtn.disabled = true;
+      PangiaDB.sendMessage(mschool, mbody).then(function () {
+        form.elements.body.value = '';
+        mbtn.disabled = false;
+        toast('Message sent');
+        loadThreadInto(mschool, mside);
+        if (parseRoute().name === 'messages') loadMessagesPage('');
+      }).catch(function (err) {
+        mbtn.disabled = false;
         toast(err.message, true);
       });
       return;

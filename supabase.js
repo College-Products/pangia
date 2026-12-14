@@ -143,6 +143,48 @@
     });
   }
 
+  /** One school's messages, oldest first. */
+  function loadThread(schoolName) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(schoolName, schools);
+      if (!id) throw new Error('That school was not found, or it is not assigned to you.');
+      return db().from('school_messages').select('id, at, side, author_name, body').eq('school_id', id)
+        .order('at', { ascending: true }).limit(500).then(function (res) {
+          if (res.error) throw fail(res.error);
+          return (res.data || []).map(function (m) { return { id: m.id, at: m.at, side: m.side, author: m.author_name, body: m.body }; });
+        });
+    });
+  }
+
+  function sendMessage(schoolName, body) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(schoolName, schools);
+      if (!id) throw new Error('That school was not found, or it is not assigned to you.');
+      return rpc('send_message', { p_school: id, p_body: body });
+    });
+  }
+
+  /** Every school with messages, latest first, with whether the school is waiting on a reply. */
+  function loadThreads(appNames) {
+    return loadSchools().then(function (schools) {
+      return db().from('school_messages').select('school_id, at, side, author_name, body')
+        .order('at', { ascending: false }).limit(2000).then(function (res) {
+          if (res.error) throw fail(res.error);
+          var seen = {}, out = [];
+          (res.data || []).forEach(function (m) {
+            var t = seen[m.school_id];
+            if (!t) {
+              var s = schools.list.filter(function (x) { return x.id === m.school_id; })[0];
+              t = seen[m.school_id] = { school: s ? appName(s, appNames) : 'Unknown school', at: m.at, side: m.side, author: m.author_name, preview: m.body.slice(0, 140), count: 0 };
+              out.push(t);
+            }
+            t.count++;
+          });
+          return out;
+        });
+    });
+  }
+
   /** The email of the person signed in to Supabase, or '' if no one is. */
   function sessionEmail() {
     return db().auth.getSession().then(function (res) {
@@ -1770,6 +1812,9 @@
     startFromDb: startFromDb,
     sessionEmail: sessionEmail,
     portalData: portalData,
+    loadThread: loadThread,
+    sendMessage: sendMessage,
+    loadThreads: loadThreads,
     saveTeamMember: saveTeamMember,
     logActivity: logActivity,
     saveAddonStock: saveAddonStock,

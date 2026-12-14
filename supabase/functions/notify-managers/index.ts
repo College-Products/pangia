@@ -1,4 +1,5 @@
-// Emails Managers when a school's registered info changes (notifyManagers_ in Code.gs).
+// Emails Managers when a school's registered info changes (notifyManagers_ in Code.gs),
+// and emails new school messages to the other side of the conversation.
 // Called every 5 minutes by the database scheduler (see the manager_alerts migration).
 //
 // Secrets (set with `supabase secrets set`, never in this repo):
@@ -108,5 +109,80 @@ Deno.serve(async (req) => {
     }
   }
 
-  return Response.json({ sent, failures }, { status: failures.length ? 502 : 200 });
+  const msg = await notifyMessages(db, cutoff);
+  failures.push(...msg.failures);
+
+  return Response.json({ sent, messages: msg.sent, failures }, { status: failures.length ? 502 : 200 });
 });
+
+type Message = { id: number; school_id: string; side: "school" | "team"; author_name: string; body: string };
+type Person = { id: string; email: string | null; role: string };
+
+// School messages: a school's message goes to our team, and our reply goes to that school's School Admins.
+// One email per school and side, for messages not sent yet.
+// deno-lint-ignore no-explicit-any
+async function notifyMessages(db: any, cutoff: string): Promise<{ sent: number; failures: string[] }> {
+  const failures: string[] = [];
+  const pending = await db.from("school_messages").select("id, school_id, side, author_name, body")
+    .is("notified_at", null).lt("at", cutoff).order("at", { ascending: true }).limit(500);
+  if (pending.error) return { sent: 0, failures: [pending.error.message] };
+  const rows = (pending.data ?? []) as Message[];
+  if (!rows.length) return { sent: 0, failures };
+
+  const schoolIds = [...new Set(rows.map((m) => m.school_id))];
+  const [schools, people, links] = await Promise.all([
+    db.from("schools").select("id, name").in("id", schoolIds),
+    db.from("profiles").select("id, email, role").eq("status", "active").in("role", ["manager", "customer_success", "school_admin"]),
+    db.from("profile_schools").select("profile_id, school_id"),
+  ]);
+  for (const r of [schools, people, links]) if (r.error) return { sent: 0, failures: [r.error.message] };
+  const nameOf = new Map<string, string>((schools.data ?? []).map((s: { id: string; name: string }) => [s.id, s.name]));
+  const scope = new Map<string, Set<string>>();
+  for (const l of (links.data ?? []) as { profile_id: string; school_id: string }[]) {
+    scope.set(l.profile_id, (scope.get(l.profile_id) ?? new Set<string>()).add(l.school_id));
+  }
+
+  const recipients = (school: string, toSide: "school" | "team"): string[] =>
+    ((people.data ?? []) as Person[]).filter((p) => {
+      if (!p.email) return false;
+      const mine = scope.get(p.id);
+      if (toSide === "school") return p.role === "school_admin" && !!mine?.has(school);
+      if (p.role === "manager") return true;
+      return p.role === "customer_success" && (!mine || mine.has(school));
+    }).map((p) => p.email as string);
+
+  const groups = new Map<string, Message[]>();
+  for (const m of rows) {
+    const key = `${m.school_id}|${m.side}`;
+    groups.set(key, [...(groups.get(key) ?? []), m]);
+  }
+
+  let sent = 0;
+  for (const list of groups.values()) {
+    const schoolId = list[0].school_id;
+    const school = nameOf.get(schoolId) || "A school";
+    const toSide = list[0].side === "school" ? "team" : "school";
+    const to = recipients(schoolId, toSide);
+    try {
+      if (to.length) {
+        const link = toSide === "team" ? `${APP_URL}/#/messages/${encodeURIComponent(school)}` : `${APP_URL}/`;
+        const items = list.map((m) =>
+          `<p style="margin:0 0 4px"><b>${escapeHtml(m.author_name || "Someone")}</b></p>` +
+          `<p style="margin:0 0 16px;white-space:pre-wrap">${escapeHtml(m.body)}</p>`).join("");
+        const subject = toSide === "team" ? `Pangia: new message from ${school}` : "Pangia: College Products replied to your message";
+        const intro = toSide === "team"
+          ? `<p>New message from <b>${escapeHtml(school)}</b>:</p>`
+          : `<p>College Products replied to your message for <b>${escapeHtml(school)}</b>:</p>`;
+        // Each person gets their own email, so school staff never see each other's addresses.
+        for (const addr of to) await sendEmail([addr], subject, intro + items + `<p><a href="${escapeHtml(link)}">Reply in Pangia</a></p>`);
+        sent++;
+      }
+      // Marked even with no one to email, so old messages never pile up.
+      const mark = await db.from("school_messages").update({ notified_at: new Date().toISOString() }).in("id", list.map((m) => m.id));
+      if (mark.error) failures.push(mark.error.message);
+    } catch (e) {
+      failures.push(String(e));
+    }
+  }
+  return { sent, failures };
+}
