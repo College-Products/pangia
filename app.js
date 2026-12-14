@@ -814,7 +814,8 @@
         (can('assets') ? navLink('#/assets', 'library', 'Asset Library', r === 'assets') : '') +
         invLink +
         (can('finance') ? '<span class="nav-label">Finance</span>' + navLink('#/finance', 'dollar', 'Invoices and tax', r === 'finance') : '') +
-        (can('logs') ? logNav : '') + appNav;
+        (can('logs') ? logNav : '') + appNav +
+        (useDb() && u.role === 'Manager' ? '<span class="nav-label">Admin</span>' + navLink('#/users-roles', 'users', 'Users and Roles', r === 'team') : '');
     } else if (u.role === 'Campus Manager') {
       nav = navLink('#/', 'school', 'My schools', r === 'home' || r === 'school') +
         (can('contacts') ? navLink('#/contacts', 'users', 'Contacts', r === 'contacts') : '') +
@@ -867,7 +868,7 @@
       h = h.slice(0, qIndex);
     }
     var parts = h.split('/');
-    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
+    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding', 'users-roles'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
     if (parts[0] === 'school' && parts[1]) return { name: 'school', school: decodeURIComponent(parts.slice(1).join('/')), query: query };
     if (parts[0] === 'logs' && LOG_NAMES[parts[1]]) return { name: 'logs', type: parts[1], query: query };
     if (parts[0] === 'schools' && can('directory')) return { name: 'schools', query: query };
@@ -878,6 +879,7 @@
     if (parts[0] === 'finance' && can('finance')) return { name: 'finance', query: query };
     if (parts[0] === 'inventory' && can('inventory')) return { name: 'inventory', query: query };
     if (parts[0] === 'onboarding' && can('onboarding')) return { name: 'onboarding', query: query };
+    if (parts[0] === 'users-roles' && useDb() && isManager()) return { name: 'team', query: query };
     if (parts[0] === 'season' && (can('logs') || can('inventory'))) return { name: 'season', query: query };
     return { name: 'home', query: query };
   }
@@ -907,6 +909,7 @@
     else if (route.name === 'lost') html = viewLost();
     else if (route.name === 'season') html = viewSeason(route.query);
     else if (route.name === 'onboarding') html = viewOnboarding();
+    else if (route.name === 'team') html = viewTeam();
     else if (r === 'Manager') html = viewManagerHome();
     else if (isTeam()) html = viewTeamHome();
     else if (r === 'Campus Manager') html = viewCampusHome();
@@ -923,6 +926,7 @@
     if (route.name === 'map') initMap(route.query);
     if (route.name === 'season') { loadSeason(); startSeasonRefresh(); }
     if (route.name === 'onboarding') loadOnboarding();
+    if (route.name === 'team') loadTeamPage();
     if (route.name === 'inventory') loadInventory(true).then(paintInventory).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#inv-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
     if (route.name === 'finance') loadFinance(true).then(paintFinance).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#fin-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
   }
@@ -2270,6 +2274,77 @@
       '<button type="submit" class="btn primary">' + (x ? 'Save file' : icon('plus', 16, 2) + 'Add file') + '</button></div></form></div></div>';
     var f = $(x ? '#a-title' : '#a-title');
     if (f) f.focus();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Users and Roles (Managers, Supabase only)                        */
+  /* ---------------------------------------------------------------- */
+
+  var ALL_ROLES = ['Manager', 'Customer Success', 'Sales', 'Finance', 'On-Field', 'Campus Manager', 'School Admin'];
+
+  function viewTeam() {
+    return '<header class="pagehead"><div class="titles"><h1 class="h1">Users and Roles</h1><p class="sub">Who can sign in to Pangia, what they can see, and which schools they cover.</p></div>' +
+      '<button type="button" class="btn primary" data-action="add-person">' + icon('plus', 16, 2) + 'Add a person</button></header>' +
+      '<div id="team-body"><div class="skel" style="height:320px"></div></div>';
+  }
+
+  function loadTeamPage() {
+    return PangiaDB.loadTeam(dbAppNames()).then(function (list) { state.team = list; paintTeam(); }, function (err) {
+      var b = $('#team-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
+    });
+  }
+
+  function paintTeam() {
+    var b = $('#team-body'), list = state.team;
+    if (!b || !list || parseRoute().name !== 'team') return;
+    var rows = list.map(function (p) {
+      var scope = p.schools.length ? (p.schools.length > 2 ? esc(p.schools.slice(0, 2).join(', ')) + ' <span class="muted">+' + (p.schools.length - 2) + ' more</span>' : esc(p.schools.join(', ')))
+        : '<span class="muted">' + (p.role === 'Campus Manager' || p.role === 'School Admin' ? 'None picked' : 'All schools') + '</span>';
+      return '<tr' + (p.status === 'Inactive' ? ' class="inactive"' : '') + '><td><b>' + esc(p.name || p.email) + '</b>' + (p.me ? ' <span class="chip">You</span>' : '') +
+        (p.name ? '<div class="small muted">' + esc(p.email) + '</div>' : '') + '</td>' +
+        '<td>' + esc(p.role) + '</td><td class="small">' + scope + '</td>' +
+        '<td class="small">' + (p.signedIn ? 'Yes' : '<span class="muted">Not yet</span>') + '</td>' +
+        '<td><span class="badge sm ' + (p.status === 'Active' ? 'b-good' : 'b-mute') + '">' + esc(p.status) + '</span></td>' +
+        '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-person" data-id="' + esc(p.id) + '" title="Edit" aria-label="Edit ' + esc(p.name || p.email) + '">' + icon('pencil', 15, 2) + '</button></td></tr>';
+    }).join('');
+    b.innerHTML = '<section class="tablecard" aria-label="Team"><div class="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Schools</th><th>Signed in</th><th>Status</th><th></th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="6"><div class="empty">No one is on the team yet.</div></td></tr>') + '</tbody></table></div></section>' +
+      '<p class="small muted" style="margin-top:12px">People sign in with the Google account for the email listed here. Until the live site moves to the new system, also add new people to the Users &amp; Roles sheet.</p>';
+  }
+
+  function openPersonModal(p) {
+    closePalette();
+    var v = p || { role: 'Customer Success', status: 'Active', schools: [] };
+    var have = {}; (v.schools || []).forEach(function (n) { have[norm(n)] = true; });
+    var schools = dbAppNames().slice().sort();
+    state.modal = true;
+    $('#palette-root').innerHTML = '<div class="overlay" data-action="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="pm-h">' +
+      '<div class="card-head"><h2 id="pm-h" style="font-family:var(--display);font-size:20px;font-weight:800">' + (p ? 'Edit ' + esc(p.name || p.email) : 'Add a person') + '</h2>' +
+      '<button type="button" class="copybtn" data-action="close-modal" aria-label="Close">' + icon('x', 18, 2) + '</button></div>' +
+      '<form class="form" id="person-form" data-id="' + esc(p ? p.id : '') + '" novalidate><div class="fields">' +
+      '<div class="field"><label for="pm-name">Name</label><input id="pm-name" name="name" maxlength="120" value="' + esc(v.name || '') + '" autocomplete="off"></div>' +
+      '<div class="field"><label for="pm-email">Email</label><input id="pm-email" name="email" type="email" maxlength="200" value="' + esc(v.email || '') + '"' + (p ? ' disabled' : '') + ' autocomplete="off"></div>' +
+      '<div class="field"><label for="pm-role">Role</label><select id="pm-role" name="role"' + (p && p.me ? ' disabled' : '') + '>' +
+        ALL_ROLES.map(function (r) { return '<option' + (r === v.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></div>' +
+      (p ? '<div class="field"><label for="pm-status">Status</label><select id="pm-status" name="status"' + (p.me ? ' disabled' : '') + '>' +
+        ['Active', 'Inactive'].map(function (s) { return '<option' + (s === v.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></div>' : '') +
+      '<div class="field full"><span class="legend-title" style="margin-bottom:4px">Schools</span>' +
+      '<input type="search" id="pm-filter" placeholder="Filter schools" autocomplete="off" aria-label="Filter schools" style="margin-bottom:6px">' +
+      '<div id="pm-schools" style="max-height:220px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 12px">' +
+        schools.map(function (n) { return '<label class="checkline" data-name="' + esc(norm(n)) + '"><input type="checkbox" name="schools" value="' + esc(n) + '"' + (have[norm(n)] ? ' checked' : '') + '> ' + esc(n) + '</label>'; }).join('') + '</div>' +
+      '<span class="small muted" id="pm-hint"></span></div>' +
+      '</div><div class="formfoot" style="border:0;padding:0">' + (p ? '<span class="small muted">To change an email, turn this person off and add the new address.</span>' : '<span></span>') +
+      '<button type="submit" class="btn primary">' + (p ? 'Save' : icon('plus', 16, 2) + 'Add person') + '</button></div></form></div></div>';
+    personHint();
+    var f = $(p ? '#pm-name' : '#pm-name');
+    if (f) f.focus();
+  }
+
+  function personHint() {
+    var r = $('#pm-role'), h = $('#pm-hint');
+    if (!r || !h) return;
+    h.textContent = r.value === 'Campus Manager' || r.value === 'School Admin' ? 'Pick the schools this person covers. They only see these schools.'
+      : r.value === 'Manager' ? 'Managers see every school.' : 'Leave all unchecked to see every school, or pick schools to limit what they see.';
   }
 
   /* ---------------------------------------------------------------- */
@@ -3748,6 +3823,13 @@
       return;
     }
     if (name === 'add-asset') return openAssetModal(null);
+    if (name === 'add-person') return openPersonModal(null);
+    if (name === 'edit-person' && el) {
+      var pid = el.getAttribute('data-id');
+      var pv = (state.team || []).filter(function (x) { return x.id === pid; })[0];
+      if (pv) openPersonModal(pv);
+      return;
+    }
     if (name === 'new-invoice') { var ps = (el && el.getAttribute('data-school')) || currentSchoolName(); return loadFinance(false).then(function () { openInvoiceModal(null, ps); }); }
     if (name === 'edit-invoice' && el) { var iv = (state.fin.invoices || []).filter(function (x) { return x.id === el.getAttribute('data-id'); })[0]; if (iv) openInvoiceModal(iv); return; }
     if (name === 'add-line') { var box = $('#inv-lines'); if (box) { box.insertAdjacentHTML('beforeend', lineRow(null, box.children.length)); updateInvoiceTotals(); } return; }
@@ -3966,6 +4048,9 @@
       if (rows) rows.innerHTML = schoolRows();
     } else if (e.target.closest && e.target.closest('#invoice-form')) {
       updateInvoiceTotals();
+    } else if (e.target.id === 'pm-filter') {
+      var fq = norm(e.target.value);
+      document.querySelectorAll('#pm-schools [data-name]').forEach(function (l) { l.style.display = !fq || l.getAttribute('data-name').indexOf(fq) !== -1 ? '' : 'none'; });
     } else if (e.target.id === 'asset-search') {
       state.assets.q = e.target.value;
       var ab = $('#asset-results');
@@ -3999,6 +4084,7 @@
     if (e.target.id === 'inv-type') { state.invType = e.target.value; return paintInventory(); }
     if (e.target.id === 'inv-rprod') { state.invRentalProduct = e.target.value; return paintInventory(); }
     if (e.target.id === 'ad-school') return fillAddonCounts();
+    if (e.target.id === 'pm-role') return personHint();
     if (e.target.id === 'rs-growth') { var gv = Math.max(-90, Math.min(300, Math.round(Number(e.target.value) || 0))); try { localStorage.setItem('pangia_growth', String(gv)); } catch (er) { /* private mode */ } return paintInventory(); }
     if (e.target.id === 'rs-product') { state.rsProduct = e.target.value; return paintInventory(); }
     if (e.target.classList && e.target.classList.contains('ob-item')) return saveOnboarding({ school: e.target.getAttribute('data-school'), item: e.target.getAttribute('data-item'), done: e.target.checked }, e.target);
@@ -4081,6 +4167,24 @@
       var xp = { id: form.getAttribute('data-id'), school: form.getAttribute('data-school'), status: xe.status.value, state: xe.state.value.trim(), link: xe.link.value.trim(), number: xe.number.value.trim(), expires: xe.expires.value, notes: xe.notes.value.trim() };
       if (xp.link && !/^https:\/\//i.test(xp.link)) { toast('The certificate link must start with https://', true); return; }
       return finSave('saveExemption', xp, form.querySelector('[type="submit"]'), 'Save', 'Exemption saved');
+    }
+    if (form.id === 'person-form') {
+      e.preventDefault();
+      var pe = form.elements;
+      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active',
+        schools: Array.prototype.slice.call(form.querySelectorAll('input[name="schools"]:checked')).map(function (i) { return i.value; }) };
+      var pbtn = form.querySelector('[type="submit"]');
+      pbtn.disabled = true; pbtn.textContent = 'Saving...';
+      PangiaDB.saveTeamMember(pp, dbAppNames()).then(function (list) {
+        state.team = list;
+        closeModal();
+        toast(pp.id ? 'Saved' : 'Person added');
+        paintTeam();
+      }).catch(function (err) {
+        pbtn.disabled = false; pbtn.textContent = pp.id ? 'Save' : 'Add person';
+        toast(err.message, true);
+      });
+      return;
     }
     if (form.id === 'asset-modal-form') {
       e.preventDefault();

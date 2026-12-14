@@ -1576,6 +1576,73 @@
     }).catch(function (err) { console.warn('Activity log failed', err.detail || err); });
   }
 
+  /* ---- Users and Roles (Managers only; the database enforces it) ---- */
+  var TEAM_ROLE_KEYS = { 'Manager': 'manager', 'Customer Success': 'customer_success', 'Sales': 'sales', 'Finance': 'finance',
+    'On-Field': 'on_field', 'Campus Manager': 'campus_manager', 'School Admin': 'school_admin' };
+  var TEAM_ROLE_NAMES = {};
+  Object.keys(TEAM_ROLE_KEYS).forEach(function (k) { TEAM_ROLE_NAMES[TEAM_ROLE_KEYS[k]] = k; });
+
+  function loadTeam(appNames) {
+    return Promise.all([
+      db().from('profiles').select('id, user_id, email, full_name, role, status, created_at, updated_at'),
+      db().from('profile_schools').select('profile_id, school_id'),
+      loadSchools(), userId()
+    ]).then(function (r) {
+      if (r[0].error) throw fail(r[0].error, 'Only Managers can open Users and Roles.');
+      if (r[1].error) throw fail(r[1].error, 'Only Managers can open Users and Roles.');
+      var nameOf = {};
+      r[2].list.forEach(function (s) { nameOf[s.id] = appName(s, appNames || []); });
+      var scope = {};
+      r[1].data.forEach(function (x) { if (nameOf[x.school_id]) (scope[x.profile_id] = scope[x.profile_id] || []).push(nameOf[x.school_id]); });
+      return r[0].data.map(function (p) {
+        return { id: p.id, email: p.email, name: p.full_name || '', role: TEAM_ROLE_NAMES[p.role] || p.role, status: p.status === 'active' ? 'Active' : 'Inactive',
+          schools: (scope[p.id] || []).sort(), signedIn: !!p.user_id, me: !!p.user_id && p.user_id === r[3], addedAt: p.created_at, updatedAt: p.updated_at };
+      }).sort(function (a, b) { return (a.status === b.status ? 0 : a.status === 'Active' ? -1 : 1) || a.role.localeCompare(b.role) || (a.name || a.email).localeCompare(b.name || b.email); });
+    });
+  }
+
+  /** Adds or changes one person. Email can't change once added: turn them off and add the new address. */
+  function saveTeamMember(p, appNames) {
+    var role = TEAM_ROLE_KEYS[p.role];
+    if (!role) return Promise.reject(new Error('Pick a role.'));
+    var name = String(p.name || '').trim().slice(0, 120);
+    var email = String(p.email || '').trim().toLowerCase();
+    if (!p.id && !/^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(email)) return Promise.reject(new Error('Enter a valid email address.'));
+    var scoped = role === 'campus_manager' || role === 'school_admin';
+    var wanted = Array.isArray(p.schools) ? p.schools : [];
+    if (scoped && !wanted.length) return Promise.reject(new Error('Pick at least one school for a ' + p.role + '.'));
+    return Promise.all([loadSchools(), loadTeam(appNames)]).then(function (r) {
+      var team = r[1];
+      var me = team.filter(function (x) { return x.me; })[0];
+      if (p.id && me && me.id === p.id && (role !== 'manager' || p.status === 'Inactive')) throw new Error('You cannot change your own role or turn yourself off.');
+      if (!p.id && team.some(function (x) { return x.email.toLowerCase() === email; })) throw new Error('That email is already on the team. Edit that person instead.');
+      var ids = [];
+      for (var i = 0; i < wanted.length; i++) {
+        var sid = schoolIdFor(wanted[i], r[0]);
+        if (!sid) throw new Error('School not found: ' + wanted[i]);
+        if (ids.indexOf(sid) === -1) ids.push(sid);
+      }
+      var row = { full_name: name || null, role: role, status: p.status === 'Inactive' ? 'inactive' : 'active' };
+      var write = p.id ? db().from('profiles').update(row).eq('id', p.id).select('id, email')
+        : db().from('profiles').insert(Object.assign({ email: email }, row)).select('id, email');
+      return write.then(function (res) {
+        if (res.error) throw fail(res.error, res.error.code === '23505' ? 'That email is already on the team.' : 'Only Managers can change Users and Roles.');
+        if (!res.data.length) throw new Error('That person was not found. Reload and try again.');
+        var pid = res.data[0].id;
+        // Internal teams with no schools see every school, so the list is cleared for them unless schools were picked.
+        return db().from('profile_schools').delete().eq('profile_id', pid).then(function (d) {
+          if (d.error) throw fail(d.error, 'Only Managers can change Users and Roles.');
+          if (!ids.length) return null;
+          return db().from('profile_schools').insert(ids.map(function (id) { return { profile_id: pid, school_id: id }; })).then(function (ins) {
+            if (ins.error) throw fail(ins.error, 'Only Managers can change Users and Roles.');
+          });
+        }).then(function () {
+          return logActivity('', 'US', (p.id ? 'Team member updated: ' : 'Team member added: ') + (name || res.data[0].email) + ' (' + p.role + (row.status === 'inactive' ? ', turned off' : '') + ')');
+        }).then(function () { return loadTeam(appNames); });
+      });
+    });
+  }
+
   var FINANCE_ACTIONS = { salesTax: salesTax, saveTaxState: saveTaxState, logFiling: logFiling, yearEnd: yearEnd, syncSales: syncSales, saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
   /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
   function finance(action, payload, appNames) {
@@ -1596,6 +1663,8 @@
     onboardingList: onboardingList,
     saveOnboarding: saveOnboarding,
     loadActivity: loadActivity,
+    loadTeam: loadTeam,
+    saveTeamMember: saveTeamMember,
     logActivity: logActivity,
     saveAddonStock: saveAddonStock,
     season: season,
