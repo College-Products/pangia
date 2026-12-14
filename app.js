@@ -499,7 +499,7 @@
 
   // Everything that comes from Supabase when it is switched on, layered over the Apps Script data.
   function withDb(data) {
-    return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbStock).then(withDbTrends).then(withDbAssets).then(withDbActivity);
+    return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbLogs).then(withDbStock).then(withDbTrends).then(withDbAssets).then(withDbActivity);
   }
 
   // Contacts come from Supabase when it is switched on. If that fails, the Apps Script list stays.
@@ -612,6 +612,29 @@
     }, function (err) {
       console.warn('Supabase storage failed', err.detail || err);
       toast('Storage could not load from Supabase, so this is from Google Sheets.', true);
+      return data;
+    });
+  }
+
+  // Log links and open CM tasks, sent to Supabase by Apps Script every 15 minutes. The logs stay in Google Sheets.
+  // Until the first sync arrives, the Apps Script values stay.
+  function withDbLogs(data) {
+    if (!useDb() || !data || !data.schools) return Promise.resolve(data);
+    return PangiaDB.loadSchoolLogs(data.schools.map(function (s) { return s.name; })).then(function (map) {
+      var byKey = {};
+      Object.keys(map).forEach(function (k) { byKey[schoolKey(k)] = map[k]; });
+      data.schools.forEach(function (s) {
+        var e = byKey[schoolKey(s.name)];
+        if (!e) return;
+        s.cmLogUrl = e.cmLogUrl;
+        s.deliveryLogUrl = e.deliveryLogUrl;
+        s.collectionLogUrl = e.collectionLogUrl;
+        s.openTasks = e.cmLogUrl ? e.openTasks : null;
+        s.health = healthOf(s);
+      });
+      return data;
+    }, function (err) {
+      console.warn('Supabase log links failed', err.detail || err);
       return data;
     });
   }

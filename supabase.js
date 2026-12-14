@@ -1576,6 +1576,22 @@
     }).catch(function (err) { console.warn('Activity log failed', err.detail || err); });
   }
 
+  /* ---- Log links and open CM tasks, sent from Apps Script every 15 minutes ---- */
+  function loadSchoolLogs(appNames) {
+    return Promise.all([
+      db().from('schools').select('id, name, name_key, cm_log_url, delivery_log_url, collection_log_url, cm_open_tasks, logs_synced_at').not('logs_synced_at', 'is', null),
+      loadSchools()
+    ]).then(function (r) {
+      if (r[0].error) throw fail(r[0].error);
+      var out = {};
+      r[0].data.forEach(function (s) {
+        out[appName(s, appNames || [])] = { cmLogUrl: s.cm_log_url || '', deliveryLogUrl: s.delivery_log_url || '', collectionLogUrl: s.collection_log_url || '',
+          openTasks: s.cm_open_tasks, syncedAt: s.logs_synced_at };
+      });
+      return out;
+    });
+  }
+
   /* ---- Users and Roles (Managers only; the database enforces it) ---- */
   var TEAM_ROLE_KEYS = { 'Manager': 'manager', 'Customer Success': 'customer_success', 'Sales': 'sales', 'Finance': 'finance',
     'On-Field': 'on_field', 'Campus Manager': 'campus_manager', 'School Admin': 'school_admin' };
@@ -1664,6 +1680,7 @@
     saveOnboarding: saveOnboarding,
     loadActivity: loadActivity,
     loadTeam: loadTeam,
+    loadSchoolLogs: loadSchoolLogs,
     saveTeamMember: saveTeamMember,
     logActivity: logActivity,
     saveAddonStock: saveAddonStock,

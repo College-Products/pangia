@@ -520,7 +520,36 @@ function refreshSnapshot() {
   }
   if (json.length < 95000) CacheService.getScriptCache().put('snapshot_v2', json, 1200);
   try { recordDailyStats_(snapshot); } catch (e) { console.warn('Daily stats failed: ' + e); }
+  try { pushLogsToSupabase_(snapshot); } catch (e) { console.warn('Supabase log sync failed: ' + e); }
   return snapshot;
+}
+
+/**
+ * Sends each school's log links and open CM task count to Supabase (the sync-logs function).
+ * Needs two Script Properties: SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET. Skipped until both are set.
+ */
+function pushLogsToSupabase_(snapshot) {
+  const props = PropertiesService.getScriptProperties();
+  const url = props.getProperty('SUPABASE_LOGS_URL');
+  const secret = props.getProperty('SUPABASE_LOGS_SECRET');
+  if (!url || !secret) return null;
+  const schools = (snapshot.schools || []).map(s => ({
+    name: s.name, cm: s.cmLogUrl || '', delivery: s.deliveryLogUrl || '', collection: s.collectionLogUrl || '', openTasks: s.openTasks
+  }));
+  const res = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify({ schools: schools }),
+    headers: { 'x-pangia-secret': secret }, muteHttpExceptions: true
+  });
+  const out = res.getContentText().slice(0, 1000);
+  if (res.getResponseCode() !== 200) throw new Error('sync-logs replied ' + res.getResponseCode() + ': ' + out);
+  console.log('Supabase log sync: ' + out);
+  return out;
+}
+
+/** Run once by hand after setup to test the Supabase log sync. */
+function testSupabaseLogSync() {
+  const out = pushLogsToSupabase_(getSnapshot_());
+  console.log(out || 'Not set up yet: add SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET in Project Settings, Script Properties.');
 }
 
 /* ------------------------------------------------------------------ */
