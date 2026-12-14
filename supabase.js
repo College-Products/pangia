@@ -1450,6 +1450,132 @@
     });
   }
 
+  /* ---- New school onboarding checklist (same items and shapes as Code.gs) ---- */
+  var OB_GROUPS = ['Contract and billing', 'Website and marketing', 'Operations', 'Stock'];
+  var OB_ITEMS = [
+    { id: 'contract', group: 0, label: 'Contract dates entered', auto: true },
+    { id: 'pdf', group: 0, label: 'Signed contract PDF linked', auto: true },
+    { id: 'billing', group: 0, label: 'Billing set up (lease billing terms, or students pay online)', auto: true },
+    { id: 'tax', group: 0, label: 'Sales tax rate set for the school', auto: true },
+    { id: 'exempt', group: 0, label: 'Tax exemption certificate on file, if the school is exempt' },
+    { id: 'site', group: 1, label: 'School page live on collegeproducts.com' },
+    { id: 'pricing', group: 1, label: 'Products and prices set on the school page' },
+    { id: 'dates', group: 1, label: 'Move-in and move-out dates entered', auto: true },
+    { id: 'klaviyo', group: 1, label: 'School dates added in Klaviyo' },
+    { id: 'kit', group: 1, label: 'Marketing kit made', auto: true },
+    { id: 'launch', group: 1, label: 'Launch emails and social posts sent to the school' },
+    { id: 'contact', group: 2, label: 'Main school contact added', auto: true },
+    { id: 'cm', group: 2, label: 'Campus Manager assigned in Users & Roles', auto: true },
+    { id: 'storage', group: 2, label: 'Storage location set up', auto: true },
+    { id: 'logs', group: 2, label: 'CM, delivery and collection logs created', auto: true },
+    { id: 'plan', group: 3, label: 'Units planned for the first season' },
+    { id: 'dash', group: 3, label: 'School added to the Inventory Dashboard', auto: true },
+    { id: 'shipped', group: 3, label: 'First shipment to the school logged', auto: true },
+    { id: 'count', group: 3, label: 'Opening count done at the school' }
+  ];
+
+  // logsOk(name): the log links still live in the Apps Script school list, so the app tells us.
+  function obBuild(rows, auto, logsOk, name) {
+    var start = rows.filter(function (r) { return r.item === '_start'; })[0] || null;
+    var items = OB_ITEMS.map(function (it) {
+      var m = rows.filter(function (r) { return r.item === it.id; })[0];
+      var isAuto = !!(it.auto && (auto[it.id] || (it.id === 'logs' && logsOk && logsOk(name))));
+      return { id: it.id, group: it.group, label: it.label, auto: isAuto, done: isAuto || !!(m && m.done),
+        by: m && m.done && !isAuto ? m.done_by || '' : '', at: m && m.done && !isAuto ? m.done_at : '', note: m ? m.note || '' : '' };
+    });
+    return { started: !!start, startedAt: start ? start.done_at : '', startedBy: start ? start.done_by || '' : '', groups: OB_GROUPS, items: items,
+      done: items.filter(function (i) { return i.done; }).length, total: items.length };
+  }
+
+  function obLoad(schoolId) {
+    var q = db().from('onboarding_items').select('school_id, item, done, done_by, done_at, note');
+    if (schoolId) q = q.eq('school_id', schoolId);
+    return Promise.all([q, rpc('onboarding_auto', schoolId ? { p_school: schoolId } : {})]).then(function (r) {
+      if (r[0].error) throw fail(r[0].error, 'Your role cannot open onboarding.');
+      var rows = {}, auto = {};
+      r[0].data.forEach(function (x) { (rows[x.school_id] = rows[x.school_id] || []).push(x); });
+      (r[1] || []).forEach(function (x) { (auto[x.school_id] = auto[x.school_id] || {})[x.item] = x.done; });
+      return { rows: rows, auto: auto };
+    });
+  }
+
+  /** One school's checklist, like onboardingFor_. */
+  function onboardingFor(name, appNames, logsOk) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(name, schools);
+      if (!id) return { started: false };
+      return obLoad(id).then(function (d) { return obBuild(d.rows[id] || [], d.auto[id] || {}, logsOk, name); });
+    });
+  }
+
+  /** The Onboarding page, like apiOnboarding_. */
+  function onboardingList(appNames, logsOk) {
+    return Promise.all([loadSchools(), obLoad(null)]).then(function (r) {
+      var nameOf = {};
+      r[0].list.forEach(function (s) { nameOf[s.id] = appName(s, appNames || []); });
+      var list = Object.keys(r[1].rows).filter(function (id) {
+        return nameOf[id] && r[1].rows[id].some(function (x) { return x.item === '_start'; });
+      }).map(function (id) {
+        var n = nameOf[id];
+        var o = obBuild(r[1].rows[id], r[1].auto[id] || {}, logsOk, n);
+        var groups = OB_GROUPS.map(function (g, gi) {
+          var its = o.items.filter(function (i) { return i.group === gi; });
+          return { name: g, done: its.filter(function (i) { return i.done; }).length, total: its.length };
+        });
+        return { school: n, startedAt: o.startedAt, startedBy: o.startedBy, done: o.done, total: o.total, groups: groups,
+          next: (o.items.filter(function (i) { return !i.done; })[0] || {}).label || '' };
+      }).sort(function (a, b) { return (a.done / a.total) - (b.done / b.total) || a.school.localeCompare(b.school); });
+      return { schools: list, all: (appNames || []).slice() };
+    });
+  }
+
+  /** Tick, untick, start or stop, like apiSaveOnboarding_. The database checks role and school. */
+  function saveOnboarding(p, appNames, logsOk) {
+    var item = String(p.item || '');
+    if (item !== '_start' && !OB_ITEMS.some(function (i) { return i.id === item; })) return Promise.reject(new Error('Unknown checklist item.'));
+    return Promise.all([loadSchools(), db().auth.getUser()]).then(function (r) {
+      var id = schoolIdFor(p.school, r[0]);
+      if (!id) throw new Error('That school was not found, or it is not assigned to you.');
+      var u = (r[1].data || {}).user || {};
+      var who = (u.user_metadata && (u.user_metadata.full_name || u.user_metadata.name)) || u.email || 'Pangia';
+      var op = p.remove && item === '_start'
+        ? db().from('onboarding_items').delete().eq('school_id', id).select('item')
+        : db().from('onboarding_items').upsert({ school_id: id, item: item, done: p.done !== false, done_by: who, done_at: new Date().toISOString(),
+            note: String(p.note || '').trim().slice(0, 300) || null }).select('item');
+      return op.then(function (res) {
+        if (res.error) throw fail(res.error, 'Your role cannot change onboarding for this school.');
+        if (!res.data.length) throw new Error('That school was not found, or it is not assigned to you.');
+        return onboardingFor(p.school, appNames, logsOk);
+      });
+    });
+  }
+
+  /* ---- Activity timeline ---- */
+  function loadActivity(appNames, school, limit) {
+    return loadSchools().then(function (schools) {
+      var q = db().from('activity').select('at, school_id, tag, text, actor').order('at', { ascending: false }).limit(limit || 40);
+      if (school) {
+        var id = schoolIdFor(school, schools);
+        if (!id) return [];
+        q = q.eq('school_id', id);
+      }
+      return q.then(function (res) {
+        if (res.error) throw fail(res.error);
+        var nameOf = {};
+        schools.list.forEach(function (s) { nameOf[s.id] = appName(s, appNames || []); });
+        return res.data.map(function (a) { return { at: a.at, school: a.school_id ? nameOf[a.school_id] || '' : '', tag: a.tag, text: a.text, actor: a.actor }; });
+      });
+    });
+  }
+
+  /** Adds a timeline row in the signed-in person's name. Never blocks the change it describes. */
+  function logActivity(school, tag, text) {
+    return loadSchools().then(function (schools) {
+      var id = school ? schoolIdFor(school, schools) : null;
+      return rpc('log_activity', { p_school: id, p_tag: tag, p_text: text });
+    }).catch(function (err) { console.warn('Activity log failed', err.detail || err); });
+  }
+
   var FINANCE_ACTIONS = { salesTax: salesTax, saveTaxState: saveTaxState, logFiling: logFiling, yearEnd: yearEnd, syncSales: syncSales, saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
   /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
   function finance(action, payload, appNames) {
@@ -1466,6 +1592,11 @@
     loadAddonStock: loadAddonStock,
     loadAssets: loadAssets,
     saveAsset: saveAsset,
+    onboardingFor: onboardingFor,
+    onboardingList: onboardingList,
+    saveOnboarding: saveOnboarding,
+    loadActivity: loadActivity,
+    logActivity: logActivity,
     saveAddonStock: saveAddonStock,
     season: season,
     restock: restock,

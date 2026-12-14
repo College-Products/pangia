@@ -486,7 +486,7 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
-      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbStock).then(withDbTrends).then(withDbAssets).then(function (d) {
+      return withDb(data).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
@@ -495,6 +495,11 @@
       if (err.code === 'not_authorized') renderNoAccess(err.email);
       else if (err.code !== 'auth_expired') renderError(err.message);
     });
+  }
+
+  // Everything that comes from Supabase when it is switched on, layered over the Apps Script data.
+  function withDb(data) {
+    return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbStock).then(withDbTrends).then(withDbAssets).then(withDbActivity);
   }
 
   // Contacts come from Supabase when it is switched on. If that fails, the Apps Script list stays.
@@ -677,6 +682,21 @@
       console.warn('Supabase trends failed', err.detail || err);
       return data;
     });
+  }
+
+  // Home's activity feed from Supabase. The database only returns rows this person may see.
+  function withDbActivity(data) {
+    if (!useDb() || !data || !data.user) return Promise.resolve(data);
+    return PangiaDB.loadActivity(dbAppNames(), null, 12).then(function (list) { data.activity = list; return data; }, function (err) {
+      console.warn('Supabase activity failed', err.detail || err);
+      return data;
+    });
+  }
+
+  // The log links still come from the Apps Script school list, so the onboarding "logs" tick reads them here.
+  function obLogsOk(name) {
+    var s = ((state.data || {}).schools || []).filter(function (x) { return norm(x.name) === norm(name); })[0];
+    return !!(s && s[LOG_FIELD.cm] && s[LOG_FIELD.delivery] && s[LOG_FIELD.collection]);
   }
 
   // Asset Library files from Supabase, for roles that can open it.
@@ -1142,6 +1162,12 @@
         work.push(PangiaDB.loadStorage(dbAppNames(), dbStorageCaps()).then(function (list) {
           res.storage = list.filter(function (st) { return norm(st.school) === norm(name); });
         }, function (err) { console.warn('Supabase storage failed', err.detail || err); }));
+      }
+      work.push(PangiaDB.loadActivity(dbAppNames(), name, 10).then(function (a) { res.activity = a; },
+        function (err) { console.warn('Supabase activity failed', err.detail || err); }));
+      if (can('onboarding')) {
+        work.push(PangiaDB.onboardingFor(name, dbAppNames(), obLogsOk).then(function (o) { res.onboarding = o; },
+          function (err) { console.warn('Supabase onboarding failed', err.detail || err); }));
       }
       work.push(PangiaDB.loadRegistered(name).then(function (r) {
         res.registered = r.registered;
@@ -3140,7 +3166,7 @@
       if (!state.data || rt.name !== 'home' || state.modal || state.palette.open || document.hidden) return;
       var before = {};
       document.querySelectorAll('[data-count][data-key]').forEach(function (el) { before[el.getAttribute('data-key')] = Number(el.getAttribute('data-count')); });
-      api('bootstrap').then(function (data) {
+      api('bootstrap').then(withDb).then(function (data) {
         if (parseRoute().name !== 'home' || state.modal || state.palette.open) return;
         var y = window.scrollY;
         state.data = data;
@@ -3515,7 +3541,7 @@
   }
 
   function loadOnboarding() {
-    return api('onboarding', {}).then(function (r) { state.ob = r; paintOnboarding(); })
+    return (useDb() ? PangiaDB.onboardingList(dbAppNames(), obLogsOk) : api('onboarding', {})).then(function (r) { state.ob = r; paintOnboarding(); })
       .catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#ob-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
   }
 
@@ -3541,7 +3567,7 @@
 
   function saveOnboarding(payload, el, msg) {
     if (el) el.disabled = true;
-    return api('saveOnboarding', payload).then(function (res) {
+    return (useDb() ? PangiaDB.saveOnboarding(payload, dbAppNames(), obLogsOk) : api('saveOnboarding', payload)).then(function (res) {
       var c = state.schoolCache[payload.school];
       if (c) { c.onboarding = res; paintSchool(payload.school, c); }
       state.ob = null;
@@ -3819,7 +3845,7 @@
       var btn = $('[data-action="refresh"]');
       if (btn) btn.classList.add('spin');
       toast('Refreshing the directory. This can take a minute.');
-      return api('refresh').then(function (data) {
+      return api('refresh').then(withDb).then(function (data) {
         state.data = data;
         state.schoolCache = {};
         renderRoute();
@@ -4066,7 +4092,9 @@
       if (!/^https:\/\//i.test(ap.url)) { toast('The link must start with https://', true); return; }
       var abtn = form.querySelector('[type="submit"]');
       abtn.disabled = true; abtn.textContent = 'Saving...';
-      (useDb() ? PangiaDB.saveAsset(ap) : api('saveAsset', ap)).then(function (res) {
+      (useDb() ? PangiaDB.saveAsset(ap).then(function (res) {
+        return PangiaDB.logActivity('', 'AS', (ap.id ? 'Library file updated: ' : 'Library file added: ') + ap.title).then(function () { return res; });
+      }) : api('saveAsset', ap)).then(function (res) {
         state.data.assets = res.assets;
         closeModal();
         toast(ap.id ? 'File saved' : 'File added to the library');
