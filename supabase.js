@@ -1390,6 +1390,66 @@
     });
   }
 
+  /* ---- Asset Library (same rules as assetsFor_ and apiSaveAsset_ in Code.gs) ---- */
+  var ASSET_ROLE_KEYS = { 'Customer Success': 'customer_success', 'Sales': 'sales', 'Finance': 'finance', 'On-Field': 'on_field', 'Campus Manager': 'campus_manager' };
+  var ASSET_ROLE_NAMES = {};
+  Object.keys(ASSET_ROLE_KEYS).forEach(function (k) { ASSET_ROLE_NAMES[ASSET_ROLE_KEYS[k]] = k; });
+  var ASSET_COLS = 'id, title, category, audience, product, format, source, url, description, access, tags, status, added_at, added_by, updated_at';
+
+  function assetFormat(url, title) {
+    var m = String(title || '').match(/\.([a-z0-9]{2,5})$/i) || String(url || '').split('?')[0].match(/\.([a-z0-9]{2,5})$/i);
+    if (m) return m[1].toUpperCase();
+    if (/docs\.google\.com\/document/.test(url)) return 'GDOC';
+    if (/docs\.google\.com\/spreadsheets/.test(url)) return 'GSHEET';
+    if (/docs\.google\.com\/presentation/.test(url)) return 'GSLIDES';
+    if (/canva\.com/.test(url)) return 'CANVA';
+    if (/drive\.google\.com\/drive\/folders/.test(url)) return 'FOLDER';
+    return 'LINK';
+  }
+  function assetSource(url) {
+    if (/sharepoint\.com|onedrive/i.test(url)) return 'SharePoint';
+    if (/google\.com/i.test(url)) return 'Google Drive';
+    if (/canva\.com/i.test(url)) return 'Canva';
+    return 'Link';
+  }
+
+  /** The files this person may open. The database hides the rest. */
+  function loadAssets() {
+    return db().from('assets').select(ASSET_COLS).then(function (res) {
+      if (res.error) throw fail(res.error, 'Your role cannot open the Asset Library.');
+      return res.data.map(function (a) {
+        return { id: a.id, title: a.title, category: a.category, audience: a.audience, product: a.product || '', format: a.format || '', source: a.source || '',
+          url: a.url, description: a.description || '', access: (a.access || []).map(function (k) { return ASSET_ROLE_NAMES[k] || k; }), tags: a.tags || '',
+          status: a.status, addedAt: a.added_at, addedBy: a.added_by || '', updatedAt: a.updated_at };
+      }).sort(function (a, b) { return a.category.localeCompare(b.category) || a.title.localeCompare(b.title); });
+    });
+  }
+
+  /** Managers only (the database enforces it). Resolves to { assets } like Code.gs. */
+  function saveAsset(p) {
+    var cut = function (v, n) { return String(v == null ? '' : v).trim().slice(0, n); };
+    var row = { title: cut(p.title, 200), category: cut(p.category, 40) || 'Other', audience: cut(p.audience, 20) || 'Internal', product: cut(p.product, 120) || null,
+      url: cut(p.url, 1500), description: cut(p.description, 600) || null, tags: cut(p.tags, 200) || null, status: p.status === 'Archived' ? 'Archived' : 'Active',
+      access: (Array.isArray(p.access) ? p.access : []).map(function (r) { return ASSET_ROLE_KEYS[r]; }).filter(Boolean) };
+    if (!row.title) return Promise.reject(new Error('Give the file a title.'));
+    if (!/^https:\/\/[^\s"'<>]+$/i.test(row.url)) return Promise.reject(new Error('The link must start with https://'));
+    row.format = assetFormat(row.url, row.title).slice(0, 12);
+    row.source = assetSource(row.url);
+    return userId().then(function (uid) {
+      row.updated_at = new Date().toISOString();
+      row.updated_by = uid;
+      if (p.id) return db().from('assets').update(row).eq('id', p.id).select('id');
+      return db().auth.getUser().then(function (u) {
+        row.added_by = ((u.data || {}).user || {}).email || null;
+        return db().from('assets').insert(row).select('id');
+      });
+    }).then(function (res) {
+      if (res.error) throw fail(res.error, 'Only Managers can add or edit library files.');
+      if (p.id && !res.data.length) throw new Error('That file was not found. Reload and try again.');
+      return loadAssets().then(function (list) { return { assets: list }; });
+    });
+  }
+
   var FINANCE_ACTIONS = { salesTax: salesTax, saveTaxState: saveTaxState, logFiling: logFiling, yearEnd: yearEnd, syncSales: syncSales, saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
   /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
   function finance(action, payload, appNames) {
@@ -1404,6 +1464,8 @@
     loadTrends: loadTrends,
     saveDailyStats: saveDailyStats,
     loadAddonStock: loadAddonStock,
+    loadAssets: loadAssets,
+    saveAsset: saveAsset,
     saveAddonStock: saveAddonStock,
     season: season,
     restock: restock,

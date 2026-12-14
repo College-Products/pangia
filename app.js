@@ -486,7 +486,7 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
-      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbStock).then(withDbTrends).then(function (d) {
+      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbStock).then(withDbTrends).then(withDbAssets).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
@@ -675,6 +675,16 @@
       return data;
     }, function (err) {
       console.warn('Supabase trends failed', err.detail || err);
+      return data;
+    });
+  }
+
+  // Asset Library files from Supabase, for roles that can open it.
+  function withDbAssets(data) {
+    if (!useDb() || !data || !data.user) return Promise.resolve(data);
+    if (data.user.role !== 'Manager' && (data.caps || []).indexOf('assets') === -1) return Promise.resolve(data);
+    return PangiaDB.loadAssets().then(function (list) { data.assets = list; return data; }, function (err) {
+      console.warn('Supabase assets failed', err.detail || err);
       return data;
     });
   }
@@ -4056,7 +4066,7 @@
       if (!/^https:\/\//i.test(ap.url)) { toast('The link must start with https://', true); return; }
       var abtn = form.querySelector('[type="submit"]');
       abtn.disabled = true; abtn.textContent = 'Saving...';
-      api('saveAsset', ap).then(function (res) {
+      (useDb() ? PangiaDB.saveAsset(ap) : api('saveAsset', ap)).then(function (res) {
         state.data.assets = res.assets;
         closeModal();
         toast(ap.id ? 'File saved' : 'File added to the library');
