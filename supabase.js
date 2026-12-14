@@ -1307,7 +1307,8 @@
       r[0].forEach(function (x) {
         var school = (x.school_id && nameOf[x.school_id]) || x.school_name;
         if (!school) return;
-        var ordered = Number(x.ordered) || 0, inStock = x.in_stock == null ? null : Number(x.in_stock);
+        // Loft Configuration is a setup service: the sheet never counted stock for it.
+        var ordered = Number(x.ordered) || 0, inStock = x.in_stock == null || x.category === 'Loft Configuration' ? null : Number(x.in_stock);
         // Like the sheet: only products ordered this year get a row.
         if (!ordered) return;
         var st = sheetStatus(inStock, ordered, x.category !== 'Loft Configuration', x.has_stock);
