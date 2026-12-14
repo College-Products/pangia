@@ -121,6 +121,28 @@
     });
   }
 
+  /** Everything the school portal shows for one school. The database limits it to the person's own schools. */
+  function portalData(schoolName) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(schoolName, schools);
+      if (!id) throw new Error('That school was not found, or it is not assigned to you.');
+      var mine = function (rows) { return (rows || []).filter(function (r) { return r.school_id === id; }); };
+      var season = function (mode) {
+        return rpc('season_board', { p_mode: mode }).then(function (rows) {
+          var r = mine(rows)[0];
+          return r ? { orders: Number(r.orders) || 0, done: Number(r.done) || 0, units: Number(r.units) || 0, unitsDone: Number(r.units_done) || 0, due: r.due || '', lastDone: r.last_done || '' } : null;
+        });
+      };
+      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock')]).then(function (r) {
+        var p = r[0] || {};
+        var stock = mine(r[4]).filter(function (x) { return Number(x.ordered) > 0 || x.in_stock != null; })
+          .map(function (x) { return { label: x.category, ordered: Number(x.ordered) || 0, inStock: x.in_stock == null ? null : Number(x.in_stock) }; })
+          .sort(function (a, b) { return b.ordered - a.ordered || a.label.localeCompare(b.label); });
+        return { contract: p.contract || null, invoices: p.invoices || [], kit: p.kit || [], season: { delivery: r[1], fall: r[2], spring: r[3] }, stock: stock };
+      });
+    });
+  }
+
   /** The email of the person signed in to Supabase, or '' if no one is. */
   function sessionEmail() {
     return db().auth.getSession().then(function (res) {
@@ -1747,6 +1769,7 @@
     sendSignInLink: sendSignInLink,
     startFromDb: startFromDb,
     sessionEmail: sessionEmail,
+    portalData: portalData,
     saveTeamMember: saveTeamMember,
     logActivity: logActivity,
     saveAddonStock: saveAddonStock,

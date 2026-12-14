@@ -988,6 +988,7 @@
     if (route.name === 'season') { loadSeason(); startSeasonRefresh(); }
     if (route.name === 'onboarding') loadOnboarding();
     if (route.name === 'team') loadTeamPage();
+    if (route.name === 'home' && r === 'School Admin' && useDb()) loadPortal();
     if (route.name === 'inventory') loadInventory(true).then(paintInventory).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#inv-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
     if (route.name === 'finance') loadFinance(true).then(paintFinance).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#fin-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
   }
@@ -1437,6 +1438,7 @@
     return '<header class="schoolhead"><div class="who"><div class="bigmark" aria-hidden="true">' + esc(initials(s.name)) + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:8px"><span class="eyebrow">' + greeting() + ', ' + esc(firstName(d.user.name)) + '</span><h1 class="h1">' + esc(s.name) + '</h1>' +
       '<div class="row" style="gap:8px"><span class="badge b-good">Partner school</span>' + s.products.map(function (p) { return '<span class="badge b-info">' + esc(p.label) + '</span>'; }).join('') + '</div></div></div></header>' +
+      (useDb() ? '<div id="portal-body" style="margin-bottom:20px"><div class="grid"><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div></div></div>' : '') +
       '<div class="row" style="align-items:flex-start;gap:20px">' +
       '<section class="card" style="flex:2 1 520px;padding:28px" aria-labelledby="reg-h"><div class="card-head" style="align-items:flex-start;flex-wrap:wrap">' +
       '<div style="display:flex;flex-direction:column;gap:6px"><h2 id="reg-h" style="font-family:var(--display);font-size:20px;font-weight:800">Registered information</h2>' +
@@ -1448,6 +1450,84 @@
       '<section class="card" style="gap:6px"><div class="card-head" style="margin-bottom:8px"><h2>Change history</h2><span class="hint">Every save is kept</span></div><div id="history">' + historyList(d.history) + '</div></section>' +
       '<section class="helpcard"><h2 style="font-size:16px">Need something changed?</h2><p>Contract or product questions go to your College Products manager.</p></section>' +
       '</div></div>';
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* School portal cards (School Admins, Supabase only)               */
+  /* ---------------------------------------------------------------- */
+
+  function loadPortal() {
+    var s = state.data && state.data.schools[0];
+    var box = $('#portal-body');
+    if (!s || !box) return;
+    PangiaDB.portalData(s.name).then(function (p) {
+      var b = $('#portal-body');
+      if (b) b.innerHTML = portalCards(p);
+    }, function (err) {
+      var b = $('#portal-body');
+      if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
+    });
+  }
+
+  function portalCards(p) {
+    var seasonRow = function (label, doneWord, x, dueLabel) {
+      if (!x || !x.orders) return '<div class="row" style="justify-content:space-between"><b>' + label + '</b><span class="small muted">No orders yet</span></div>';
+      var pct = Math.round(x.done / x.orders * 100);
+      return '<div style="display:flex;flex-direction:column;gap:6px"><div class="row" style="justify-content:space-between"><b>' + label + '</b>' +
+        '<span class="small">' + fmtNum(x.done) + ' of ' + fmtNum(x.orders) + ' orders ' + doneWord + '</span></div>' +
+        '<div class="sprog"><i class="' + (pct === 100 ? 'good' : '') + '" style="width:' + pct + '%"></i></div>' +
+        '<span class="small muted">' + fmtNum(x.unitsDone) + ' of ' + fmtNum(x.units) + ' units' + (x.due ? ' · ' + dueLabel + ' ' + esc(fmtYmd(x.due)) : '') + '</span></div>';
+    };
+    var se = p.season || {};
+    var season = '<section class="card" aria-labelledby="pt-season"><div class="card-head"><h2 id="pt-season">Deliveries and pickups</h2><span class="hint">This school year</span></div>' +
+      seasonRow('Move-in deliveries', 'delivered', se.delivery, 'move-in') +
+      seasonRow('Fall pickups', 'picked up', se.fall, '') +
+      seasonRow('Spring pickups', 'picked up', se.spring, 'move-out') + '</section>';
+
+    var stock = '<section class="card" aria-labelledby="pt-stock"><div class="card-head"><h2 id="pt-stock">Rental units</h2><span class="hint">Ordered this year and on hand</span></div>' +
+      (p.stock.length ? '<div class="scroll"><table><thead><tr><th>Product</th><th style="text-align:right">Ordered</th><th style="text-align:right">On hand</th></tr></thead><tbody>' +
+        p.stock.map(function (x) { return '<tr><td>' + esc(x.label) + '</td><td style="text-align:right">' + fmtNum(x.ordered) + '</td><td style="text-align:right">' + (x.inStock == null ? '<span class="muted">Not counted</span>' : fmtNum(x.inStock)) + '</td></tr>'; }).join('') +
+        '</tbody></table></div>' : '<div class="empty">No rental units on file for this school yet.</div>') + '</section>';
+
+    var c = p.contract;
+    var contract;
+    if (!c) contract = '<section class="card" aria-labelledby="pt-contract"><h2 id="pt-contract">Contract</h2><div class="empty">No contract on file yet.</div></section>';
+    else {
+      var left = c.end ? Math.ceil((new Date(c.end + 'T12:00:00') - new Date()) / 86400000) : null;
+      var pdf = safeUrl(c.pdf);
+      var docs = (c.docs || []).map(function (d) { var u = safeUrl(d.url); return u ? '<a class="plink" href="' + esc(u) + '" target="_blank" rel="noopener">' + icon('file', 15, 2) + '<span>' + esc(d.title || 'Contract document') + '</span></a>' : ''; }).join('');
+      contract = '<section class="card" aria-labelledby="pt-contract"><div class="card-head"><h2 id="pt-contract">Contract</h2>' + (c.type ? '<span class="badge b-info">' + esc(c.type) + '</span>' : '') + '</div>' +
+        '<div class="row" style="gap:24px"><div><span class="small muted">Start</span><div><b>' + esc(c.start ? fmtYmd(c.start) : 'Not set') + '</b></div></div>' +
+        '<div><span class="small muted">End</span><div><b>' + esc(c.end ? fmtYmd(c.end) : 'Not set') + '</b></div></div>' +
+        (left != null ? '<div><span class="small muted">Time left</span><div><b>' + (left > 0 ? fmtNum(left) + ' days' : 'Ended') + '</b></div></div>' : '') + '</div>' +
+        (pdf ? '<a class="plink" href="' + esc(pdf) + '" target="_blank" rel="noopener">' + icon('file', 15, 2) + '<span>Signed contract (PDF)</span></a>' : '') + docs + '</section>';
+    }
+
+    var invoices = '';
+    if (p.invoices.length || (c && /lease/i.test(c.type || ''))) {
+      var today = todayYmd();
+      invoices = '<section class="card" aria-labelledby="pt-inv"><div class="card-head"><h2 id="pt-inv">Invoices</h2><span class="hint">Sent by College Products</span></div>' +
+        (p.invoices.length ? '<div class="scroll"><table><thead><tr><th>Invoice</th><th>Date</th><th>For</th><th style="text-align:right">Total</th><th>Status</th></tr></thead><tbody>' +
+          p.invoices.map(function (i) {
+            var st = i.status === 'Paid' ? '<span class="badge b-good">Paid</span>' : i.due && i.due < today ? '<span class="badge b-bad">Overdue</span>' : '<span class="badge b-warn">Due ' + esc(i.due ? fmtYmd(i.due) : '') + '</span>';
+            return '<tr><td><b>' + esc(i.number || '') + '</b>' + (i.po ? '<div class="small muted">PO ' + esc(i.po) + '</div>' : '') + '</td><td class="small">' + esc(i.date ? fmtYmd(i.date) : '') + '</td><td class="small">' + esc(i.period || '') + '</td>' +
+              '<td style="text-align:right">' + usd(i.total) + '</td><td>' + st + '</td></tr>';
+          }).join('') + '</tbody></table></div>' : '<div class="empty">No invoices yet.</div>') + '</section>';
+    }
+
+    var kit = '';
+    if (p.kit.length) {
+      var k = p.kit[0], u = safeUrl(k.url);
+      if (u) {
+        var part = function (folder, label, note) {
+          return '<a class="plink" href="' + esc(u.replace(/\/$/, '') + '/' + encodeURIComponent(folder)) + '" target="_blank" rel="noopener">' + icon('ext', 15, 2) + '<span><b>' + label + '</b> <span class="muted small">' + note + '</span></span></a>';
+        };
+        kit = '<section class="card" aria-labelledby="pt-kit"><div class="card-head"><h2 id="pt-kit">Marketing kit</h2><a href="' + esc(u) + '" target="_blank" rel="noopener">Open kit</a></div>' +
+          '<p class="small muted" style="margin:0">' + esc(k.title) + '</p>' +
+          part('01_Social', 'Social posts', 'Ready to share') + part('02_Emails', 'Emails to students', 'HTML and PNG') + part('03_Website_Placement', 'Website placement', 'Blurbs, snippets, banners') + '</section>';
+      }
+    }
+    return '<div class="grid">' + season + stock + contract + invoices + kit + '</div>';
   }
 
   /* ---------------------------------------------------------------- */
