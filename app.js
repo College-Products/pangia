@@ -2719,11 +2719,7 @@
     if (!useDb() || !inv) return Promise.resolve(inv);
     return PangiaDB.loadInventory(dbAppNames()).then(function (d) {
       Object.assign(inv, d);
-      if (state.data && state.data.schools) {
-        inv.b2c = state.data.schools.filter(function (s) { return s.products && s.products.length; }).map(function (s) {
-          return { school: s.name, ordered: s.ordered, inStock: s.inStock, status: s.stockStatus, products: s.products };
-        });
-      }
+      if (state.data && state.data.schools) inv.b2c = b2cFromSchools();
       return inv;
     }, function (err) {
       console.warn('Supabase inventory failed', err.detail || err);
@@ -2840,7 +2836,8 @@
           '<td>' + (p.status ? '<span class="badge sm ' + (STOCK_CLASS[p.status] || 'b-mute') + '">' + esc(p.status) + '</span>' : '') + '</td></tr>';
       });
     });
-    return '<div class="row" style="justify-content:flex-end;margin-top:16px"><div class="field" style="width:260px"><label for="inv-rprod" class="sr-only">Product</label><select id="inv-rprod">' +
+    return '<div class="row" style="justify-content:flex-end;margin-top:16px;gap:8px">' + (useDb() && v.canEdit ? '<button type="button" class="btn sm" data-action="addon-counts">' + icon('pencil', 14, 2) + 'Shelf and ladder counts</button>' : '') +
+      '<div class="field" style="width:260px"><label for="inv-rprod" class="sr-only">Product</label><select id="inv-rprod">' +
       ['All'].concat(Object.keys(names).sort()).map(function (n) { return '<option value="' + esc(n) + '"' + (n === pf ? ' selected' : '') + '>' + (n === 'All' ? 'All products' : esc(n)) + '</option>'; }).join('') + '</select></div></div>' +
       '<section class="tablecard" aria-label="Rental stock"><div class="scroll"><table><thead><tr><th>School</th><th>Product</th><th style="width:28%">Coverage</th><th style="text-align:right">In stock</th><th style="text-align:right">Ordered</th><th>Status</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="6"><div class="empty">No rental stock found in the Inventory Dashboard sheet.</div></td></tr>') +
@@ -2905,6 +2902,45 @@
       '<div class="field"><label for="sh-notes">Notes <span class="muted" style="font-weight:400">(optional)</span></label><input id="sh-notes" name="notes" value="' + esc(s.notes || '') + '"></div>' +
       '</div><div class="formfoot" style="border:0;padding:0">' + (s.id ? '<button type="button" class="btn sm" data-action="del-shipment">Delete</button>' : '<span></span>') +
       '<button type="submit" class="btn primary">' + (s.id ? 'Save' : 'Log it') + '</button></div></form></div></div>';
+  }
+
+  // Rental stock by product, from the school stock already on each school.
+  function b2cFromSchools() {
+    return (state.data.schools || []).filter(function (s) { return s.products && s.products.length; }).map(function (s) {
+      return { school: s.name, ordered: s.ordered, inStock: s.inStock, status: s.stockStatus, products: s.products };
+    });
+  }
+
+  // Shelf and Ladder are counted by hand (the store has no reliable number for them).
+  function openAddonModal() {
+    var v = state.inv;
+    if (!v || !v.canEdit || !useDb()) return;
+    PangiaDB.loadAddonStock(dbAppNames()).then(function (list) {
+      state.addonCounts = list;
+      state.modal = true;
+      var names = (state.data.schools || []).map(function (s) { return s.name; }).sort();
+      $('#palette-root').innerHTML = '<div class="overlay" data-action="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="ad-h">' +
+        '<div class="card-head"><h2 id="ad-h" style="font-family:var(--display);font-size:20px;font-weight:800">Shelf and ladder counts</h2>' +
+        '<button type="button" class="copybtn" data-action="close-modal" aria-label="Close">' + icon('x', 18, 2) + '</button></div>' +
+        '<form class="form" id="addon-form" novalidate><div class="fields">' +
+        '<div class="field full"><label for="ad-school">School</label><input id="ad-school" name="school" list="ad-schools" required autocomplete="off"><datalist id="ad-schools">' +
+        names.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></div>' +
+        '<div class="field"><label for="ad-shelf">Shelves in stock</label><input id="ad-shelf" name="shelf" type="number" min="0" step="1" inputmode="numeric"></div>' +
+        '<div class="field"><label for="ad-ladder">Ladders in stock</label><input id="ad-ladder" name="ladder" type="number" min="0" step="1" inputmode="numeric"></div>' +
+        '</div><div class="formfoot" style="border:0;padding:0"><span class="small muted" id="ad-note">' + list.length + ' schools have counts. Leave a box blank if it is not counted at that school.</span><button type="submit" class="btn primary">Save counts</button></div></form></div></div>';
+      $('#ad-school').focus();
+    }).catch(function (err) { if (err.code !== 'auth_expired') toast(err.message, true); });
+  }
+
+  function fillAddonCounts() {
+    var input = $('#ad-school');
+    if (!input) return;
+    var key = schoolKey(input.value);
+    var hit = (state.addonCounts || []).filter(function (a) { return schoolKey(a.school) === key; })[0];
+    if (!hit) return;
+    $('#ad-shelf').value = hit.shelf == null ? '' : hit.shelf;
+    $('#ad-ladder').value = hit.ladder == null ? '' : hit.ladder;
+    $('#ad-note').textContent = 'Last updated ' + relTime(hit.updatedAt) + '.';
   }
 
   function openProductModal(p) {
@@ -3678,6 +3714,7 @@
       return invSave('saveShipment', { id: dsf.getAttribute('data-id'), remove: true }, el, 'Shipment deleted');
     }
     if (name === 'add-product') return openProductModal(null);
+    if (name === 'addon-counts') return openAddonModal();
     if (name === 'edit-product' && el) return openProductModal(state.inv.products.filter(function (x) { return x.id === el.getAttribute('data-id'); })[0]);
     if (name === 'export-ship') return exportShipmentsCsv();
     if (name === 'export-restock') return exportRestockCsv();
@@ -3880,6 +3917,7 @@
     if (e.target.id === 'tax-period') { state.taxPeriod = e.target.value; return paintFinance(); }
     if (e.target.id === 'inv-type') { state.invType = e.target.value; return paintInventory(); }
     if (e.target.id === 'inv-rprod') { state.invRentalProduct = e.target.value; return paintInventory(); }
+    if (e.target.id === 'ad-school') return fillAddonCounts();
     if (e.target.id === 'rs-growth') { var gv = Math.max(-90, Math.min(300, Math.round(Number(e.target.value) || 0))); try { localStorage.setItem('pangia_growth', String(gv)); } catch (er) { /* private mode */ } return paintInventory(); }
     if (e.target.id === 'rs-product') { state.rsProduct = e.target.value; return paintInventory(); }
     if (e.target.classList && e.target.classList.contains('ob-item')) return saveOnboarding({ school: e.target.getAttribute('data-school'), item: e.target.getAttribute('data-item'), done: e.target.checked }, e.target);
@@ -3928,6 +3966,19 @@
       var se = form.elements;
       return invSave('saveShipment', { id: form.getAttribute('data-id'), type: se.type.value, date: se.date.value, product: se.product.value, qty: se.qty.value,
         from: se.from ? se.from.value : '', to: se.to.value, ref: se.ref.value.trim(), notes: se.notes.value.trim() }, form.querySelector('[type="submit"]'), form.getAttribute('data-id') ? 'Shipment saved' : 'Shipment logged');
+    }
+    if (form.id === 'addon-form') {
+      e.preventDefault();
+      var ae = form.elements, ab = form.querySelector('[type="submit"]');
+      ab.disabled = true; ab.textContent = 'Saving...';
+      return PangiaDB.saveAddonStock({ school: ae.school.value.trim(), shelf: ae.shelf.value, ladder: ae.ladder.value }).then(function () {
+        return withDbStock(state.data);
+      }).then(function () {
+        if (state.inv) state.inv.b2c = b2cFromSchools();
+        closeModal();
+        toast('Counts saved');
+        if (parseRoute().name === 'inventory') paintInventory();
+      }).catch(function (err) { ab.disabled = false; ab.textContent = 'Save counts'; if (err.code !== 'auth_expired') toast(err.message, true); });
     }
     if (form.id === 'product-form') {
       e.preventDefault();

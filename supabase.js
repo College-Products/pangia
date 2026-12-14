@@ -1326,6 +1326,39 @@
     });
   }
 
+  /* ---- Shelf and Ladder hand counts (the Manual Addon Stock tab) ---- */
+  function loadAddonStock(appNames) {
+    return Promise.all([db().from('addon_stock').select('school_id, shelf, ladder, updated_at'), loadSchools()]).then(function (r) {
+      if (r[0].error) throw fail(r[0].error, 'Your role cannot open Inventory.');
+      var nameOf = {};
+      r[1].list.forEach(function (s) { nameOf[s.id] = appName(s, appNames || []); });
+      return r[0].data.map(function (a) { return { school: nameOf[a.school_id] || '', shelf: a.shelf, ladder: a.ladder, updatedAt: a.updated_at }; })
+        .filter(function (a) { return a.school; }).sort(function (a, b) { return a.school.localeCompare(b.school); });
+    });
+  }
+
+  /** On-Field and Managers (the database enforces it). Blank means "not counted here". */
+  function saveAddonStock(payload) {
+    var count = function (v) {
+      var s = String(v == null ? '' : v).trim();
+      if (!s) return null;
+      var n = Number(s);
+      return isFinite(n) && n >= 0 && Math.round(n) === n ? n : NaN;
+    };
+    var shelf = count(payload.shelf), ladder = count(payload.ladder);
+    if (isNaN(shelf) || isNaN(ladder)) return Promise.reject(new Error('Counts must be whole numbers, 0 or more.'));
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(payload.school, schools);
+      if (!id) throw new Error('Pick a school from the list.');
+      return userId().then(function (uid) {
+        return db().from('addon_stock').upsert({ school_id: id, shelf: shelf, ladder: ladder, updated_at: new Date().toISOString(), updated_by: uid }).select('school_id');
+      });
+    }).then(function (res) {
+      if (res.error) throw fail(res.error, 'Only On-Field and Managers can change stock counts.');
+      return true;
+    });
+  }
+
   var FINANCE_ACTIONS = { salesTax: salesTax, saveTaxState: saveTaxState, logFiling: logFiling, yearEnd: yearEnd, syncSales: syncSales, saveInvoice: saveInvoice, prepareLeaseInvoice: prepareLeaseInvoice, saveBillingTerms: saveBillingTerms, saveCustomer: saveCustomer, saveExemption: saveExemption };
   /** Runs a Finance action by its Apps Script name. Resolves to the full Finance data, like Code.gs. */
   function finance(action, payload, appNames) {
@@ -1337,6 +1370,8 @@
   window.PangiaDB = {
     loadInventory: loadInventory,
     schoolStock: schoolStock,
+    loadAddonStock: loadAddonStock,
+    saveAddonStock: saveAddonStock,
     season: season,
     restock: restock,
     inventoryForSchool: inventoryForSchool,
