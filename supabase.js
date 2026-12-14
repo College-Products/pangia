@@ -1326,6 +1326,36 @@
     });
   }
 
+  /* ---- Home sparklines (readTrends_ and recordDailyStats_ in Code.gs) ---- */
+  /** Last 31 days: the saved daily rows plus live web orders and revenue. Same fields as Apps Script. */
+  function loadTrends() {
+    var since = ymdOf(new Date(Date.now() - 31 * 86400000));
+    return Promise.all([
+      db().from('daily_stats').select('*').gte('day', since).order('day'),
+      rpc('web_daily', { p_days: 31 })
+    ]).then(function (r) {
+      if (r[0].error) throw fail(r[0].error);
+      var by = {};
+      var row = function (d) { return by[d] = by[d] || { d: d, schools: null, health: null, critical: null, inStock: null, ordered: null, renewals: null, web: null, rev: null }; };
+      r[0].data.forEach(function (x) {
+        var t = row(x.day);
+        t.schools = x.schools; t.health = x.avg_health; t.critical = x.critical;
+        t.inStock = x.in_stock == null ? null : Number(x.in_stock); t.ordered = x.ordered == null ? null : Number(x.ordered); t.renewals = x.renewals;
+      });
+      r[1].forEach(function (x) { if (x.day >= since) { var t = row(x.day); t.web = Number(x.orders); t.rev = Number(x.revenue); } });
+      return Object.keys(by).sort().map(function (k) { return by[k]; });
+    });
+  }
+
+  /** Managers save today's row. The database refuses anyone else. */
+  function saveDailyStats(s) {
+    return db().from('daily_stats').upsert({ day: ymdOf(new Date()), schools: s.schools, avg_health: s.health, critical: s.critical,
+      in_stock: s.inStock, ordered: s.ordered, renewals: s.renewals, updated_at: new Date().toISOString() }).then(function (res) {
+      if (res.error) throw fail(res.error);
+      return true;
+    });
+  }
+
   /* ---- Shelf and Ladder hand counts (the Manual Addon Stock tab) ---- */
   function loadAddonStock(appNames) {
     return Promise.all([db().from('addon_stock').select('school_id, shelf, ladder, updated_at'), loadSchools()]).then(function (r) {
@@ -1370,6 +1400,8 @@
   window.PangiaDB = {
     loadInventory: loadInventory,
     schoolStock: schoolStock,
+    loadTrends: loadTrends,
+    saveDailyStats: saveDailyStats,
     loadAddonStock: loadAddonStock,
     saveAddonStock: saveAddonStock,
     season: season,

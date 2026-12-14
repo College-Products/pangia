@@ -486,7 +486,7 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
-      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbStock).then(function (d) {
+      return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbStock).then(withDbTrends).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
@@ -626,10 +626,55 @@
         s.ordered = e ? e.ordered : null;
         s.inStock = e ? e.inStock : null;
         s.stockStatus = e ? e.stockStatus : null;
+        // Health uses the new stock. Open CM tasks still come from the CM Log files.
+        s.health = healthOf(s);
       });
+      refreshCriticalTodo(data);
       return data;
     }, function (err) {
       console.warn('Supabase school stock failed', err.detail || err);
+      return data;
+    });
+  }
+
+  // The to-do strip's "critical stock" line, counted from the Supabase stock.
+  function refreshCriticalTodo(data) {
+    if (!data.todo) return;
+    var crit = data.schools.filter(function (s) { return s.stockStatus === 'Critical'; }).length;
+    var i = data.todo.findIndex(function (t) { return t.href === '#/inventory?tab=rental'; });
+    if (i === -1) {
+      if (!crit) return;
+      data.todo.push({ tone: 'bad', count: crit, label: '', href: '#/inventory?tab=rental' });
+      i = data.todo.length - 1;
+    }
+    if (!crit) { data.todo.splice(i, 1); return; }
+    data.todo[i].count = crit;
+    data.todo[i].label = crit === 1 ? 'school at critical stock' : 'schools at critical stock';
+  }
+
+  // Home sparklines from Supabase. When a Manager opens Pangia, today's row is saved first.
+  function withDbTrends(data) {
+    if (!useDb() || !data || !data.user) return Promise.resolve(data);
+    var mgr = data.user.role === 'Manager';
+    if (!mgr && (data.caps || []).indexOf('directory') === -1) return Promise.resolve(data);
+    var save = Promise.resolve();
+    if (mgr) {
+      var s = data.schools || [];
+      var scored = s.filter(function (x) { return x.health; });
+      save = PangiaDB.saveDailyStats({
+        schools: s.length,
+        health: scored.length ? Math.round(scored.reduce(function (a, x) { return a + x.health.score; }, 0) / scored.length) : null,
+        critical: s.filter(function (x) { return x.stockStatus === 'Critical'; }).length,
+        inStock: s.reduce(function (a, x) { return a + (x.inStock || 0); }, 0),
+        ordered: s.reduce(function (a, x) { return a + (x.ordered || 0); }, 0),
+        renewals: s.filter(function (x) { return x.contract && x.contract.status === 'Renewing soon'; }).length
+      }).catch(function (err) { console.warn('Daily stats save failed', err.detail || err); });
+    }
+    return save.then(function () { return PangiaDB.loadTrends(); }).then(function (t) {
+      data.trends = t;
+      return data;
+    }, function (err) {
+      console.warn('Supabase trends failed', err.detail || err);
       return data;
     });
   }
