@@ -2841,7 +2841,7 @@
       ['All'].concat(Object.keys(names).sort()).map(function (n) { return '<option value="' + esc(n) + '"' + (n === pf ? ' selected' : '') + '>' + (n === 'All' ? 'All products' : esc(n)) + '</option>'; }).join('') + '</select></div></div>' +
       '<section class="tablecard" aria-label="Rental stock"><div class="scroll"><table><thead><tr><th>School</th><th>Product</th><th style="width:28%">Coverage</th><th style="text-align:right">In stock</th><th style="text-align:right">Ordered</th><th>Status</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="6"><div class="empty">No rental stock found in the Inventory Dashboard sheet.</div></td></tr>') +
-      '</tbody></table></div><div class="tfoot"><span>Rental (B2C) stock per school and product, read from the Inventory Dashboard sheet that syncs with WooCommerce. Worst status first.' + (state.data.inventoryDashboardUrl ? ' <a href="' + esc(safeUrl(state.data.inventoryDashboardUrl)) + '" target="_blank" rel="noopener">Open the dashboard</a>' : '') + '</span></div></section>';
+      '</tbody></table></div><div class="tfoot"><span>' + (useDb() ? 'Rental (B2C) stock per school and product, read from WooCommerce. Shelf and ladder are counted by hand. Worst status first.' : 'Rental (B2C) stock per school and product, read from the Inventory Dashboard sheet that syncs with WooCommerce. Worst status first.') + (state.data.inventoryDashboardUrl ? ' <a href="' + esc(safeUrl(state.data.inventoryDashboardUrl)) + '" target="_blank" rel="noopener">Open the dashboard</a>' : '') + '</span></div></section>';
   }
 
   function invProducts() {
