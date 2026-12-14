@@ -121,6 +121,14 @@
     });
   }
 
+  /** The email of the person signed in to Supabase, or '' if no one is. */
+  function sessionEmail() {
+    return db().auth.getSession().then(function (res) {
+      var s = res.data && res.data.session;
+      return s && s.user && s.user.email ? s.user.email.toLowerCase() : '';
+    });
+  }
+
   function hasSession() {
     return db().auth.getSession().then(function (res) { return !!(res.data && res.data.session); });
   }
@@ -1738,6 +1746,7 @@
     loadSchoolLogs: loadSchoolLogs,
     sendSignInLink: sendSignInLink,
     startFromDb: startFromDb,
+    sessionEmail: sessionEmail,
     saveTeamMember: saveTeamMember,
     logActivity: logActivity,
     saveAddonStock: saveAddonStock,

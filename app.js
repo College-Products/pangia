@@ -487,15 +487,34 @@
       return api('bootstrap');
     }).then(function (data) {
       if (!data) return null;
+      if (!useDb()) return data;
+      // The Google sign-in and the database sign-in must be the same person.
+      return PangiaDB.sessionEmail().then(function (em) {
+        if (em && data.user && String(data.user.email || '').toLowerCase() === em) return data;
+        var mm = new Error('mismatch'); mm.code = 'session_mismatch'; throw mm;
+      });
+    }).then(function (data) {
+      if (!data) return null;
       return withDb(data).then(function (d) {
         state.data = d;
         state.schoolCache = {};
         renderRoute();
       });
     }).catch(function (err) {
-      if (err.code === 'not_authorized') renderNoAccess(err.email);
+      if (err.code === 'session_mismatch') { signOutQuiet(); renderSignIn('You were signed in as two different people. Please sign in again.'); }
+      else if (err.code === 'not_authorized') renderNoAccess(err.email);
       else if (err.code !== 'auth_expired') renderError(err.message);
     });
+  }
+
+  // Signs out of Google and Supabase without the goodbye toast.
+  function signOutQuiet() {
+    state.token = null;
+    state.data = null;
+    state.schoolCache = {};
+    try { sessionStorage.removeItem('pangia_token'); } catch (e) { /* ignore */ }
+    if (gsiReady) google.accounts.id.disableAutoSelect();
+    PangiaDB.signOut();
   }
 
   // Signed in by email link (school staff): start up from Supabase only, with no Apps Script call.
@@ -4429,6 +4448,8 @@
     if (noteWord() && !state.noteChecked) { state.noteChecked = true; tryNote().then(function (opened) { if (!opened) start(); }); return; }
     var saved = null;
     try { saved = sessionStorage.getItem('pangia_token'); } catch (e) { /* ignore */ }
+    // Back from an email link: that login wins over any Google sign-in still saved in this tab.
+    if (useDb() && /[?&]code=/.test(location.search)) { saved = null; try { sessionStorage.removeItem('pangia_token'); } catch (e) { /* ignore */ } }
     if (saved && tokenValid(saved)) { state.token = saved; boot(); }
     else if (useDb()) PangiaDB.hasSession().then(function (ok) { if (ok) bootFromDb(); else renderSignIn(); }, function () { renderSignIn(); });
     else renderSignIn();
