@@ -1485,9 +1485,12 @@
       seasonRow('Spring pickups', 'picked up', se.spring, 'move-out') + '</section>';
 
     var stock = '<section class="card" aria-labelledby="pt-stock"><div class="card-head"><h2 id="pt-stock">Rental units</h2><span class="hint">Ordered this year and on hand</span></div>' +
-      (p.stock.length ? '<div class="scroll"><table><thead><tr><th>Product</th><th style="text-align:right">Ordered</th><th style="text-align:right">On hand</th></tr></thead><tbody>' +
-        p.stock.map(function (x) { return '<tr><td>' + esc(x.label) + '</td><td style="text-align:right">' + fmtNum(x.ordered) + '</td><td style="text-align:right">' + (x.inStock == null ? '<span class="muted">Not counted</span>' : fmtNum(x.inStock)) + '</td></tr>'; }).join('') +
-        '</tbody></table></div>' : '<div class="empty">No rental units on file for this school yet.</div>') + '</section>';
+      (p.stock.length ? '<div style="display:grid;grid-template-columns:1fr auto auto;gap:10px 18px;align-items:baseline">' +
+        '<span class="small muted">Product</span><span class="small muted" style="text-align:right">Ordered</span><span class="small muted" style="text-align:right">On hand</span>' +
+        p.stock.map(function (x) {
+          return '<b style="font-weight:600">' + esc(x.label) + '</b><span style="text-align:right">' + fmtNum(x.ordered) + '</span>' +
+            '<span style="text-align:right">' + (x.inStock == null ? '<span class="small muted">Not counted</span>' : fmtNum(x.inStock)) + '</span>';
+        }).join('') + '</div>' : '<div class="empty">No rental units on file for this school yet.</div>') + '</section>';
 
     var c = p.contract;
     var contract;
@@ -1506,7 +1509,7 @@
     var invoices = '';
     if (p.invoices.length || (c && /lease/i.test(c.type || ''))) {
       var today = todayYmd();
-      invoices = '<section class="card" aria-labelledby="pt-inv"><div class="card-head"><h2 id="pt-inv">Invoices</h2><span class="hint">Sent by College Products</span></div>' +
+      invoices = '<section class="card span-all" aria-labelledby="pt-inv"><div class="card-head"><h2 id="pt-inv">Invoices</h2><span class="hint">Sent by College Products</span></div>' +
         (p.invoices.length ? '<div class="scroll"><table><thead><tr><th>Invoice</th><th>Date</th><th>For</th><th style="text-align:right">Total</th><th>Status</th></tr></thead><tbody>' +
           p.invoices.map(function (i) {
             var st = i.status === 'Paid' ? '<span class="badge b-good">Paid</span>' : i.due && i.due < today ? '<span class="badge b-bad">Overdue</span>' : '<span class="badge b-warn">Due ' + esc(i.due ? fmtYmd(i.due) : '') + '</span>';
