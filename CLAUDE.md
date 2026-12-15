@@ -13,7 +13,7 @@ College Products rents and sells MicroChill combo appliances, loft kits, safes a
 - **Never paste secrets** (API keys, service role keys, passwords) into chat, code or commits. Use environment variables and Supabase secrets.
 - Student data is personal data. Store only what a feature needs, and lock it down with row-level security.
 - Don't rename Pangia to "Pangea". The spelling is intentional.
-- **Hidden private page:** a route that opens only with a secret word Nihaal knows. The Apps Script backend checks the word and returns the content. The word and the content must never appear in this repo (this copy of Code.gs has them blanked out, so never have Nihaal paste the whole repo Code.gs into the live project). **Decision (Dec 15, 2026): the Supabase version drops this page.** It is already off wherever Supabase is on. At the switch-over, delete its front-end code (noteWord, tryNote, renderNote and the sky styles) and the `note` action in Code.gs.
+- **Hidden private page: removed (Dec 15, 2026).** Its front-end code, styles and the `note` action are deleted from this repo. Don't bring it back. The live Apps Script project may still hold the old content until Nihaal deletes it there; never paste the whole repo Code.gs into the live project.
 
 ## Current system (as of Dec 2026)
 

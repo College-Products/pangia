@@ -277,12 +277,6 @@ function doPost(e) {
     return json_({ ok: false, error: 'bad_request', message: 'The request could not be read.' });
   }
 
-  // One public action: checks a word for the hidden page. Anything else needs sign-in.
-  if (req.action === 'note') {
-    try { return json_({ ok: true, data: apiNote_(req.payload || {}) }); }
-    catch (err) { return json_({ ok: false, error: 'not_found', message: 'Not found.' }); }
-  }
-
   try {
     const identity = verifyIdToken_(req.idToken);
     if (!identity) {
@@ -2906,25 +2900,6 @@ function setupPangiaV2() {
 
   const snap = refreshSnapshot();
   Logger.log('Pangia v2 is set up. ' + snap.schools.length + ' schools found.');
-}
-
-
-/* ------------------------------------------------------------------ */
-/* A very special hidden page                                          */
-/* ------------------------------------------------------------------ */
-
-// Everything personal lives here, never in the public front end.
-// The page opens at pangia.collegeproducts.com/#/<SECRET_WORD> (not case sensitive).
-// The private page's content is NOT in this copy. It lives only in the live
-// Apps Script project (and later in a private Supabase secret or table).
-// With an empty word, the page never opens.
-const PRIVATE_NOTE = { word: '', toFull: '', from: '', intro: '', reveal: '', kicker: '', subtitle: '', lines: [], question: '', yes: [], think: [], buttons: {} };
-
-function apiNote_(payload) {
-  const w = String(payload.w || '').trim().toLowerCase();
-  if (!w || !PRIVATE_NOTE.word || w !== PRIVATE_NOTE.word.toLowerCase()) throw new Error('no');
-  const a = PRIVATE_NOTE;
-  return { toFull: a.toFull, from: a.from, intro: a.intro, reveal: a.reveal, kicker: a.kicker, subtitle: a.subtitle, lines: a.lines, question: a.question, yes: a.yes, think: a.think, buttons: a.buttons };
 }
 
 
