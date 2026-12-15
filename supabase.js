@@ -219,12 +219,18 @@
           return r ? { orders: Number(r.orders) || 0, done: Number(r.done) || 0, units: Number(r.units) || 0, unitsDone: Number(r.units_done) || 0, due: r.due || '', lastDone: r.last_done || '' } : null;
         });
       };
-      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock')]).then(function (r) {
+      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id })]).then(function (r) {
         var p = r[0] || {};
         var stock = mine(r[4]).filter(function (x) { return Number(x.ordered) > 0 || x.in_stock != null; })
           .map(function (x) { return { label: x.category, ordered: Number(x.ordered) || 0, inStock: x.in_stock == null ? null : Number(x.in_stock) }; })
           .sort(function (a, b) { return b.ordered - a.ordered || a.label.localeCompare(b.label); });
-        return { contract: p.contract || null, invoices: p.invoices || [], kit: p.kit || [], season: { delivery: r[1], fall: r[2], spring: r[3] }, stock: stock };
+        var dt = r[5] || {};
+        var rentals = (dt.rentals || []).map(function (o) {
+          return { number: o.number, placed: o.placed, status: o.status, statusAt: o.statusAt || '',
+            lines: (o.lines || []).map(function (l) { return { name: String(l.name || '').trim(), qty: Number(l.qty) || 0, term: l.term || '' }; }) };
+        });
+        return { contract: p.contract || null, invoices: p.invoices || [], kit: p.kit || [], season: { delivery: r[1], fall: r[2], spring: r[3] }, stock: stock,
+          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [] };
       });
     });
   }
@@ -1813,7 +1819,7 @@
 
   function loadTeam(appNames) {
     return Promise.all([
-      db().from('profiles').select('id, user_id, email, full_name, role, status, created_at, updated_at'),
+      db().from('profiles').select('id, user_id, email, full_name, phone, role, status, created_at, updated_at'),
       db().from('profile_schools').select('profile_id, school_id'),
       loadSchools(), userId()
     ]).then(function (r) {
@@ -1824,7 +1830,7 @@
       var scope = {};
       r[1].data.forEach(function (x) { if (nameOf[x.school_id]) (scope[x.profile_id] = scope[x.profile_id] || []).push(nameOf[x.school_id]); });
       return r[0].data.map(function (p) {
-        return { id: p.id, email: p.email, name: p.full_name || '', role: TEAM_ROLE_NAMES[p.role] || p.role, status: p.status === 'active' ? 'Active' : 'Inactive',
+        return { id: p.id, email: p.email, name: p.full_name || '', phone: p.phone || '', role: TEAM_ROLE_NAMES[p.role] || p.role, status: p.status === 'active' ? 'Active' : 'Inactive',
           schools: (scope[p.id] || []).sort(), signedIn: !!p.user_id, me: !!p.user_id && p.user_id === r[3], addedAt: p.created_at, updatedAt: p.updated_at };
       }).sort(function (a, b) { return (a.status === b.status ? 0 : a.status === 'Active' ? -1 : 1) || a.role.localeCompare(b.role) || (a.name || a.email).localeCompare(b.name || b.email); });
     });
@@ -1835,6 +1841,8 @@
     var role = TEAM_ROLE_KEYS[p.role];
     if (!role) return Promise.reject(new Error('Pick a role.'));
     var name = String(p.name || '').trim().slice(0, 120);
+    var phone = String(p.phone || '').trim().slice(0, 40);
+    if (phone && !/^[0-9+()., x-]*$/i.test(phone)) return Promise.reject(new Error('Phone can only have numbers, spaces and + ( ) - .'));
     var email = String(p.email || '').trim().toLowerCase();
     if (!p.id && !/^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(email)) return Promise.reject(new Error('Enter a valid email address.'));
     var scoped = role === 'campus_manager' || role === 'school_admin';
@@ -1851,7 +1859,7 @@
         if (!sid) throw new Error('School not found: ' + wanted[i]);
         if (ids.indexOf(sid) === -1) ids.push(sid);
       }
-      var row = { full_name: name || null, role: role, status: p.status === 'Inactive' ? 'inactive' : 'active' };
+      var row = { full_name: name || null, phone: phone, role: role, status: p.status === 'Inactive' ? 'inactive' : 'active' };
       var write = p.id ? db().from('profiles').update(row).eq('id', p.id).select('id, email')
         : db().from('profiles').insert(Object.assign({ email: email }, row)).select('id, email');
       return write.then(function (res) {

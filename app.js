@@ -1586,7 +1586,103 @@
           part('01_Social', 'Social posts', 'Ready to share') + part('02_Emails', 'Emails to students', 'HTML and PNG') + part('03_Website_Placement', 'Website placement', 'Blurbs, snippets, banners') + '</section>';
       }
     }
-    return '<div class="grid">' + season + stock + contract + invoices + kit + '</div>';
+    state.portal = p;
+    return portalDashboard(p) + '<div class="grid">' + season + stock + contract + campusCard(p.campusManagers) + invoices + kit + '</div>' + rentalsCard(p);
+  }
+
+  var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
+  var SEASON_MONTHS = ['Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb'];
+
+  // Key numbers and two charts at the top of the portal.
+  function portalDashboard(p) {
+    var se = p.season || {}, today = todayYmd();
+    var units = 0;
+    p.rentals.forEach(function (o) { o.lines.forEach(function (l) { units += l.qty; }); });
+    var del = se.delivery, spr = se.spring;
+    var next = [[del && del.due, 'move-in'], [spr && spr.due, 'move-out']].filter(function (d) { return d[0] && d[0] >= today; }).sort(function (a, b) { return a[0].localeCompare(b[0]); })[0];
+    var days = next ? Math.round((new Date(next[0] + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    var kpi = function (label, value, note) {
+      return '<div class="kpi"><span class="label">' + esc(label) + '</span><span class="value">' + esc(value) + '</span>' + (note ? '<span class="small muted">' + esc(note) + '</span>' : '') + '</div>';
+    };
+    var kpis = '<div class="kpis" style="margin-bottom:20px">' +
+      kpi('Active rentals', fmtNum(p.rentals.length), fmtNum(units) + ' units') +
+      kpi('Units delivered', del && del.units ? fmtNum(del.unitsDone) : '0', del && del.units ? 'of ' + fmtNum(del.units) + ' this school year' : 'None yet') +
+      kpi('Pickups left', spr && spr.orders ? fmtNum(spr.orders - spr.done) : '0', spr && spr.orders ? 'of ' + fmtNum(spr.orders) + ' spring pickups' : 'None scheduled') +
+      kpi(next ? 'Days to ' + next[1] : 'Next date', next ? fmtNum(days) : 'Not set', next ? fmtYmd(next[0]) : 'Add move-in and move-out dates below') + '</div>';
+
+    // Rentals per month: this season against last season.
+    var mo = p.monthly || {}, a = mo.this || [], b = mo.last || [];
+    var max = Math.max.apply(null, [1].concat(a, b));
+    var curIdx = (new Date().getMonth() + 12 - 2) % 12;
+    var bars = SEASON_MONTHS.map(function (m, i) {
+      var h = function (v) { return Math.max(v ? 3 : 0, Math.round((v || 0) / max * 120)); };
+      var tip = m + ': ' + fmtNum(a[i] || 0) + ' this season, ' + fmtNum(b[i] || 0) + ' last season';
+      return '<div style="display:flex;flex-direction:column;align-items:center;gap:6px;flex:1;min-width:0" title="' + esc(tip) + '">' +
+        '<div style="display:flex;align-items:flex-end;gap:2px;height:124px">' +
+        '<i style="display:block;width:9px;border-radius:3px 3px 0 0;background:var(--border-strong, rgba(127,127,127,.35));height:' + h(b[i]) + 'px"></i>' +
+        (i <= curIdx ? '<i style="display:block;width:9px;border-radius:3px 3px 0 0;background:var(--brand, #0b5394);height:' + h(a[i]) + 'px"></i>' : '<i style="display:block;width:9px"></i>') +
+        '</div><span class="small muted">' + m + '</span></div>';
+    }).join('');
+    var thisTotal = a.reduce(function (s, v) { return s + (v || 0); }, 0), lastTotal = b.reduce(function (s, v) { return s + (v || 0); }, 0);
+    var trend = '<section class="card" aria-labelledby="pt-trend"><div class="card-head"><h2 id="pt-trend">Rentals over time</h2><span class="hint">Orders per month, March to February</span></div>' +
+      '<div role="img" aria-label="' + esc('Rentals this season: ' + fmtNum(thisTotal) + '. Last season: ' + fmtNum(lastTotal) + '.') + '" style="display:flex;gap:4px">' + bars + '</div>' +
+      '<div class="row" style="gap:16px"><span class="small"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--brand, #0b5394);margin-right:6px"></i>This season: <b>' + fmtNum(thisTotal) + '</b></span>' +
+      '<span class="small"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--border-strong, rgba(127,127,127,.35));margin-right:6px"></i>Last season: <b>' + fmtNum(lastTotal) + '</b></span></div></section>';
+
+    // Rentals by product, from this year's orders.
+    var prods = p.stock.filter(function (x) { return x.ordered > 0; });
+    var pmax = Math.max.apply(null, [1].concat(prods.map(function (x) { return x.ordered; })));
+    var byProduct = '<section class="card" aria-labelledby="pt-prod"><div class="card-head"><h2 id="pt-prod">Rentals by product</h2><span class="hint">Ordered this year</span></div>' +
+      (prods.length ? '<div style="display:flex;flex-direction:column;gap:10px">' + prods.map(function (x) {
+        return '<div style="display:grid;grid-template-columns:110px 1fr 48px;gap:10px;align-items:center"><span class="small" style="font-weight:600">' + esc(x.label) + '</span>' +
+          '<div class="sprog"><i style="width:' + Math.round(x.ordered / pmax * 100) + '%"></i></div><span class="small" style="text-align:right">' + fmtNum(x.ordered) + '</span></div>';
+      }).join('') + '</div>' : '<div class="empty">No rentals ordered yet this year.</div>') + '</section>';
+
+    return kpis + '<div class="grid" style="margin-bottom:20px">' + trend + byProduct + '</div>';
+  }
+
+  // The school's Campus Managers, with contact details.
+  function campusCard(list) {
+    return '<section class="card" aria-labelledby="pt-cm"><div class="card-head"><h2 id="pt-cm">Your Campus Manager</h2><span class="hint">Your contact on campus</span></div>' +
+      ((list || []).length ? list.map(function (c) {
+        var tel = String(c.phone || '').replace(/[^0-9+]/g, '');
+        return '<div style="display:flex;flex-direction:column;gap:6px"><b>' + esc(c.name) + '</b>' +
+          (c.email ? '<a class="plink" href="mailto:' + esc(c.email) + '">' + icon('mail', 15, 2) + '<span>' + esc(c.email) + '</span></a>' : '') +
+          (c.phone ? '<a class="plink" href="tel:' + esc(tel) + '">' + icon('phone', 15, 2) + '<span>' + esc(c.phone) + '</span></a>' : '') + '</div>';
+      }).join('') : '<div class="empty">No Campus Manager is assigned yet. Send us a message below and we\'ll connect you.</div>') + '</section>';
+  }
+
+  function rentalRows(list) {
+    var q = norm(state.rentQ || '');
+    var rows = list.filter(function (o) { return !q || norm(o.number + ' ' + o.lines.map(function (l) { return l.name + ' ' + l.term; }).join(' ')).indexOf(q) !== -1; });
+    if (!rows.length) return '<tr><td colspan="5"><div class="empty">' + (list.length ? 'No rentals match.' : 'No active rentals this season yet.') + '</div></td></tr>';
+    return rows.map(function (o) {
+      var st = RENTAL_STATUS[o.status] || [o.status, 'b-mute'];
+      var terms = o.lines.map(function (l) { return l.term; }).filter(function (t, i, all) { return t && all.indexOf(t) === i; }).join(', ');
+      return '<tr><td><b>#' + esc(o.number) + '</b></td><td class="small">' + esc(fmtYmd(o.placed)) + '</td>' +
+        '<td>' + o.lines.map(function (l) { return esc((l.qty !== 1 ? fmtNum(l.qty) + ' x ' : '') + l.name); }).join('<br>') + '</td>' +
+        '<td class="small">' + esc(terms || 'Not set') + '</td><td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td></tr>';
+    }).join('');
+  }
+
+  // Every active rental this season: orders only, no student details.
+  function rentalsCard(p) {
+    return '<section class="card" style="margin-top:20px" aria-labelledby="pt-rent"><div class="card-head" style="flex-wrap:wrap;gap:10px"><div><h2 id="pt-rent">Active rentals</h2>' +
+      '<span class="small muted">' + fmtNum(p.rentals.length) + ' orders this season, newest first</span></div>' +
+      '<div class="row" style="gap:8px"><input type="search" id="rent-q" placeholder="Search order or product" aria-label="Search rentals" value="' + esc(state.rentQ || '') + '" style="width:220px">' +
+      '<button type="button" class="btn" data-action="rentals-csv"' + (p.rentals.length ? '' : ' disabled') + '>' + icon('file', 16, 2) + 'Download CSV</button></div></div>' +
+      '<div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr><th>Order</th><th>Placed</th><th>Items</th><th>Term</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
+  }
+
+  function rentalsCsv() {
+    var p = state.portal, s = state.data && state.data.schools[0];
+    if (!p) return;
+    var rows = [['Order', 'Placed', 'Status', 'Product', 'Quantity', 'Term']];
+    p.rentals.forEach(function (o) {
+      var st = (RENTAL_STATUS[o.status] || [o.status])[0];
+      o.lines.forEach(function (l) { rows.push([o.number, o.placed, st, l.name, l.qty, l.term]); });
+    });
+    downloadCsv(((s ? s.name : 'School') + ' active rentals ' + todayYmd()).replace(/[^\w -]+/g, '') + '.csv', rows);
   }
 
   /* ---------------------------------------------------------------- */
@@ -2583,6 +2679,7 @@
       '<form class="form" id="person-form" data-id="' + esc(p ? p.id : '') + '" novalidate><div class="fields">' +
       '<div class="field"><label for="pm-name">Name</label><input id="pm-name" name="name" maxlength="120" value="' + esc(v.name || '') + '" autocomplete="off"></div>' +
       '<div class="field"><label for="pm-email">Email</label><input id="pm-email" name="email" type="email" maxlength="200" value="' + esc(v.email || '') + '"' + (p ? ' disabled' : '') + ' autocomplete="off"></div>' +
+      '<div class="field"><label for="pm-phone">Phone</label><input id="pm-phone" name="phone" type="tel" maxlength="40" value="' + esc(v.phone || '') + '" autocomplete="off" placeholder="Shown to the school for Campus Managers"></div>' +
       '<div class="field"><label for="pm-role">Role</label><select id="pm-role" name="role"' + (p && p.me ? ' disabled' : '') + '>' +
         ALL_ROLES.map(function (r) { return '<option' + (r === v.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></div>' +
       (p ? '<div class="field"><label for="pm-status">Status</label><select id="pm-status" name="status"' + (p.me ? ' disabled' : '') + '>' +
@@ -3970,6 +4067,7 @@
     }
     if (name === 'add-asset') return openAssetModal(null);
     if (name === 'add-person') return openPersonModal(null);
+    if (name === 'rentals-csv') return rentalsCsv();
     if (name === 'edit-person' && el) {
       var pid = el.getAttribute('data-id');
       var pv = (state.team || []).filter(function (x) { return x.id === pid; })[0];
@@ -4194,6 +4292,10 @@
       if (rows) rows.innerHTML = schoolRows();
     } else if (e.target.closest && e.target.closest('#invoice-form')) {
       updateInvoiceTotals();
+    } else if (e.target.id === 'rent-q') {
+      state.rentQ = e.target.value;
+      var rr = $('#rent-rows');
+      if (rr && state.portal) rr.innerHTML = rentalRows(state.portal.rentals);
     } else if (e.target.id === 'pm-filter') {
       var fq = norm(e.target.value);
       document.querySelectorAll('#pm-schools [data-name]').forEach(function (l) { l.style.display = !fq || l.getAttribute('data-name').indexOf(fq) !== -1 ? '' : 'none'; });
@@ -4349,7 +4451,7 @@
     if (form.id === 'person-form') {
       e.preventDefault();
       var pe = form.elements;
-      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active',
+      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active',
         schools: Array.prototype.slice.call(form.querySelectorAll('input[name="schools"]:checked')).map(function (i) { return i.value; }) };
       var pbtn = form.querySelector('[type="submit"]');
       pbtn.disabled = true; pbtn.textContent = 'Saving...';
