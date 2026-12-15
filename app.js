@@ -481,32 +481,27 @@
   }
 
   function boot() {
-    if (useDb() && !state.token) return bootFromDb();
+    if (useDb()) return bootFromDb();
     showSplash();
-    var ready = useDb() ? PangiaDB.hasSession() : Promise.resolve(true);
-    ready.then(function (ok) {
-      if (!ok) { sessionExpired(); return null; }
-      return api('bootstrap');
-    }).then(function (data) {
-      if (!data) return null;
-      if (!useDb()) return data;
-      // The Google sign-in and the database sign-in must be the same person.
-      return PangiaDB.sessionEmail().then(function (em) {
-        if (em && data.user && String(data.user.email || '').toLowerCase() === em) return data;
-        var mm = new Error('mismatch'); mm.code = 'session_mismatch'; throw mm;
-      });
-    }).then(function (data) {
-      if (!data) return null;
-      return withDb(data).then(function (d) {
-        state.data = d;
-        state.schoolCache = {};
-        renderRoute();
-      });
+    api('bootstrap').then(withDb).then(function (d) {
+      state.data = d;
+      state.schoolCache = {};
+      renderRoute();
     }).catch(function (err) {
-      if (err.code === 'session_mismatch') { signOutQuiet(); renderSignIn('You were signed in as two different people. Please sign in again.'); }
-      else if (err.code === 'not_authorized') renderNoAccess(err.email);
+      if (err.code === 'not_authorized') renderNoAccess(err.email);
       else if (err.code !== 'auth_expired') renderError(err.message);
     });
+  }
+
+  // What the Google sign-in token says about the person, or {} without one.
+  function tokenClaims() {
+    try { return state.token ? JSON.parse(decodeURIComponent(escape(atob(state.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))))) : {}; } catch (e) { return {}; }
+  }
+
+  // Start-up data: from Supabase when it's on, else from Apps Script.
+  function startData(action) {
+    if (!useDb()) return api(action || 'bootstrap').then(withDb);
+    return PangiaDB.startFromDb(tokenClaims().picture || '').then(withDb);
   }
 
   // Signs out of Google and Supabase without the goodbye toast.
@@ -519,24 +514,32 @@
     PangiaDB.signOut();
   }
 
-  // Signed in by email link (school staff): start up from Supabase only, with no Apps Script call.
+  // Supabase start, for a Google sign-in or an email link. No Apps Script call.
   function bootFromDb() {
     showSplash();
     try { if (/[?&]code=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* ignore */ }
-    PangiaDB.startFromDb().then(withDb).then(function (d) {
+    var check = Promise.resolve();
+    if (state.token) {
+      // The Google sign-in and the database sign-in must be the same person.
+      check = PangiaDB.sessionEmail().then(function (em) {
+        if (em && em === String(tokenClaims().email || '').toLowerCase()) return;
+        var mm = new Error('mismatch'); mm.code = 'session_mismatch'; throw mm;
+      });
+    }
+    check.then(function () { return startData(); }).then(function (d) {
       state.data = d;
       state.schoolCache = {};
       renderRoute();
     }).catch(function (err) {
-      if (err.code === 'not_authorized') { PangiaDB.signOut(); renderNoAccess(err.email); }
-      else if (err.code === 'use_google') renderSignIn('Your College Products team account signs in with Google.');
+      if (err.code === 'session_mismatch') { signOutQuiet(); renderSignIn('You were signed in as two different people. Please sign in again.'); }
+      else if (err.code === 'not_authorized') { signOutQuiet(); renderNoAccess(err.email); }
       else renderError(err.message);
     });
   }
 
   // Everything that comes from Supabase when it is switched on, layered over the Apps Script data.
   function withDb(data) {
-    return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbLogs).then(withDbStock).then(withDbTrends).then(withDbAssets).then(withDbActivity);
+    return withDbContacts(data).then(withDbContracts).then(withDbRegistered).then(withDbLocations).then(withDbStorage).then(withDbLogs).then(withDbStock).then(withDbTrends).then(withDbAssets).then(withDbActivity).then(withDbTodo);
   }
 
   // Contacts come from Supabase when it is switched on. If that fails, the Apps Script list stays.
@@ -677,10 +680,10 @@
   }
 
   // Rental stock at each school (ordered and in stock per product), read from WooCommerce by Supabase.
-  // Roles without Inventory access keep the Sheets numbers for now.
+  // Every role but School Admin. The database limits rows to schools the person can see.
   function withDbStock(data) {
     if (!useDb() || !data || !data.schools) return Promise.resolve(data);
-    var mayRead = data.user && data.user.role === 'Manager' || (data.caps || []).indexOf('inventory') !== -1;
+    var mayRead = data.user && data.user.role !== 'School Admin';
     if (!mayRead) return Promise.resolve(data);
     return PangiaDB.schoolStock(data.schools.map(function (s) { return s.name; })).then(function (map) {
       var byKey = {};
@@ -715,6 +718,32 @@
     if (!crit) { data.todo.splice(i, 1); return; }
     data.todo[i].count = crit;
     data.todo[i].label = crit === 1 ? 'school at critical stock' : 'schools at critical stock';
+  }
+
+  // Home's to-do strip, built from Supabase (todoFor_ in Code.gs). Each part that fails is just left out.
+  function withDbTodo(data) {
+    if (!useDb() || !data || !data.todo || !data.user) return Promise.resolve(data);
+    var mgr = data.user.role === 'Manager', caps = data.caps || [];
+    var has = function (c) { return mgr || caps.indexOf(c) !== -1; };
+    var t = [];
+    var add = function (tone, n, one, many, href) { if (n) t.push({ tone: tone, count: n, label: n === 1 ? one : many, href: href }); };
+    if (has('contract.dates')) {
+      add('bad', data.schools.filter(function (s) { return s.contract && s.contract.daysLeft != null && s.contract.daysLeft <= 30 && s.contract.daysLeft >= 0; }).length,
+        'contract ends within 30 days', 'contracts end within 30 days', '#/contracts');
+    }
+    if (has('logs') || has('inventory')) add('bad', data.schools.filter(function (s) { return s.stockStatus === 'Critical'; }).length, 'school at critical stock', 'schools at critical stock', '#/inventory?tab=rental');
+    if (has('contacts.review')) add('warn', (data.contacts || []).filter(function (c) { return c.review && c.status === 'Active'; }).length, 'contact to review', 'contacts to review', '#/contacts?filter=review');
+    var names = data.schools.filter(function (s) { return !s.fromDb; }).map(function (s) { return s.name; });
+    var work = [];
+    var fin = [], wh = [];
+    if (has('finance')) work.push(PangiaDB.financeTodo(names).then(function (x) { fin = x; }, function (err) { console.warn('Finance to-do failed', err.detail || err); }));
+    if (has('inventory.edit')) {
+      work.push(PangiaDB.loadInventory(names).then(function (v) {
+        var n = v.locations.filter(function (l) { return l.kind === 'warehouse' && !l.last; }).length;
+        if (n) wh.push({ tone: 'mute', count: n, label: n === 1 ? 'warehouse without a starting count' : 'warehouses without a starting count', href: '#/inventory' });
+      }, function (err) { console.warn('Inventory to-do failed', err.detail || err); }));
+    }
+    return Promise.all(work).then(function () { data.todo = t.concat(fin, wh); return data; });
   }
 
   // Home sparklines from Supabase. When a Manager opens Pangia, today's row is saved first.
@@ -1201,10 +1230,29 @@
       '<div id="school-body"><div class="grid"><div class="skel" style="height:240px"></div><div class="skel" style="height:240px"></div><div class="skel" style="height:240px"></div></div></div>';
   }
 
+  // A school page's starting data: from Apps Script, or with Supabase on, built here (apiSchool_ in Code.gs).
+  function schoolBase(name) {
+    if (!useDb()) return api('school', { name: name });
+    var s = ((state.data && state.data.schools) || []).filter(function (x) { return x.name === name; })[0];
+    if (!s) return Promise.reject(new Error('That school was not found, or it is not assigned to you.'));
+    var res = { school: Object.assign({}, s), activity: [] };
+    var warn = function (what) { return function (err) { console.warn('Supabase ' + what + ' failed', err.detail || err); }; };
+    var work = [PangiaDB.schoolProfile(name, { pricing: can('pricing'), manager: isManager(), schoolAdmin: role() === 'School Admin', listing: can('listing') })
+      .then(function (p) { res.profile = p; }, warn('profile'))];
+    if (can('map')) res.location = (state.data.locations || []).filter(function (l) { return norm(l.school) === norm(name); })[0] || null;
+    if (isManager()) {
+      work.push(PangiaDB.loadTeam(dbAppNames()).then(function (list) {
+        res.people = list.filter(function (p) { return p.status === 'Active' && p.role !== 'Manager' && p.schools.some(function (sc) { return norm(sc) === norm(name); }); })
+          .map(function (p) { return { name: p.name || p.email, email: p.email, role: p.role }; });
+      }, warn('people')));
+    }
+    return Promise.all(work).then(function () { return res; });
+  }
+
   function loadSchool(name) {
     var cached = state.schoolCache[name];
     if (cached) { paintSchool(name, cached); }
-    api('school', { name: name }).then(function (res) {
+    schoolBase(name).then(function (res) {
       if (!useDb() || !state.data) return res;
       res.contacts = (state.data.contacts || []).filter(function (ct) { return norm(ct.school) === norm(name); });
       if (res.contactHistory) res.contactHistory = [];
@@ -3078,7 +3126,10 @@
 
   function loadInventory(force) {
     if (state.inv && !force) return Promise.resolve(state.inv);
-    return api('inventory').then(withDbProducts).then(function (r) { state.inv = r; return r; });
+    // With Supabase on, the Apps Script part is only lists and the edit flag, so it's built here.
+    var base = useDb() ? Promise.resolve({ schools: dbAppNames().slice().sort(), options: { types: ['Shipment', 'Pickup', 'Transfer', 'Received', 'Sale', 'Count', 'Write-off'], categories: ['Combo', 'Fridge', 'Microwave', 'Loft', 'Bed', 'Safe', 'Parts', 'Other'] },
+      canEdit: can('inventory.edit'), products: [], locations: [], shipments: [], shipmentCount: 0, b2c: [] }) : api('inventory');
+    return base.then(withDbProducts).then(function (r) { state.inv = r; return r; });
   }
 
   // Products, the shipments log, stock and rental stock by product (b2c) come from Supabase.
@@ -3452,7 +3503,7 @@
       if (!state.data || rt.name !== 'home' || state.modal || state.palette.open || document.hidden) return;
       var before = {};
       document.querySelectorAll('[data-count][data-key]').forEach(function (el) { before[el.getAttribute('data-key')] = Number(el.getAttribute('data-count')); });
-      api('bootstrap').then(withDb).then(function (data) {
+      startData().then(function (data) {
         if (parseRoute().name !== 'home' || state.modal || state.palette.open) return;
         var y = window.scrollY;
         state.data = data;
@@ -4140,7 +4191,7 @@
       var btn = $('[data-action="refresh"]');
       if (btn) btn.classList.add('spin');
       toast('Refreshing the directory. This can take a minute.');
-      return api('refresh').then(withDb).then(function (data) {
+      return startData('refresh').then(function (data) {
         state.data = data;
         state.schoolCache = {};
         renderRoute();

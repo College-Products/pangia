@@ -92,32 +92,118 @@
   ];
 
   /**
-   * Start-up data for someone signed in by email link, built from Supabase instead of Apps Script.
-   * School Admins only for now. Staff keep signing in with Google until the switch-over.
+   * Start-up data built from Supabase instead of Apps Script, for Google and email-link sign-ins.
+   * Every role. Builds the same start data the Apps Script bootstrap sent, then the withDb steps fill it in.
    */
-  function startFromDb() {
+  function startFromDb(picture) {
     return Promise.all([
       rpc('my_access'),
-      db().from('schools').select('id, name, cm_log_url, delivery_log_url, collection_log_url').order('name'),
-      db().auth.getUser()
+      db().from('schools').select('id, name, hidden, cm_log_url, delivery_log_url, collection_log_url, cm_open_tasks').order('name'),
+      db().auth.getUser(),
+      db().from('app_links').select('name, url, icon, kind').order('sort')
     ]).then(function (r) {
       var email = (((r[2].data || {}).user) || {}).email || '';
       var a = r[0];
       if (!a) { var na = new Error('This email is not set up in Pangia.'); na.code = 'not_authorized'; na.email = email; throw na; }
-      if (a.role !== 'school_admin') { var st = new Error('Staff sign in with Google for now.'); st.code = 'use_google'; throw st; }
       if (r[1].error) throw fail(r[1].error);
       schoolsCache = null;
-      return {
-        user: { email: a.email || email, name: a.name || a.email || email, role: 'School Admin', picture: '' },
-        caps: a.caps || [],
-        schools: r[1].data.map(function (s) {
-          return { name: s.name, key: norm(s.name), cmLogUrl: s.cm_log_url || '', deliveryLogUrl: s.delivery_log_url || '', collectionLogUrl: s.collection_log_url || '', products: [] };
-        }),
+      var roleName = TEAM_ROLE_NAMES[a.role] || 'School Admin';
+      var caps = a.caps || [];
+      var has = function (c) { return a.role === 'manager' || caps.indexOf(c) !== -1; };
+      // The directory: schools with a CM Log. Schools with only a contract are added from the contracts.
+      // School Admins see their own school either way.
+      var schools = r[1].data.filter(function (s) { return !s.hidden && (a.role === 'school_admin' || s.cm_log_url); }).map(function (s) {
+        return { name: s.name, key: norm(s.name), cmLogUrl: s.cm_log_url || '', deliveryLogUrl: s.delivery_log_url || '', collectionLogUrl: s.collection_log_url || '',
+          openTasks: s.cm_log_url ? s.cm_open_tasks : null, products: [], ordered: null, inStock: null, stockStatus: null, contract: null };
+      });
+      var links = r[3].error ? [] : r[3].data;
+      var out = {
+        user: { email: a.email || email, name: a.name || a.email || email, role: roleName, picture: picture || '' },
+        caps: caps,
+        schools: schools,
         activity: [],
         contacts: [],
+        contactRoles: CONTACT_ROLES,
         regFields: REG_FIELDS,
         builtAt: new Date().toISOString()
       };
+      if (a.role !== 'school_admin') {
+        out.apps = links.filter(function (l) { return l.kind === 'app'; }).map(function (l) { return { name: l.name, url: l.url, icon: l.icon }; });
+        out.todo = [];
+      }
+      var dash = links.filter(function (l) { return l.kind === 'dashboard'; })[0];
+      if (dash && a.role === 'manager') out.inventoryDashboardUrl = dash.url;
+      if (has('map')) out.locations = [];
+      if (has('storage')) out.storage = [];
+      if (has('assets')) out.assetOptions = { categories: ASSET_CATEGORIES, audiences: ASSET_AUDIENCES, roles: Object.keys(TEAM_ROLE_KEYS).filter(function (k) { return k !== 'School Admin'; }) };
+      return out;
+    });
+  }
+
+  var CONTACT_ROLES = ['Primary', 'Secondary', 'Housing', 'Billing', 'Other'];
+  var ASSET_CATEGORIES = ['Spec sheet', 'SOP', 'Marketing kit', 'Poster', 'Rack card', 'Email', 'Social', 'Logo', 'Presentation', 'Template', 'Training', 'Other'];
+  var ASSET_AUDIENCES = ['B2B', 'B2C', 'Internal'];
+
+  /** A school's profile: address, links, service, pricing and dorms. Fields follow profileFor_ in Code.gs. */
+  function schoolProfile(schoolName, opts) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(schoolName, schools);
+      if (!id) return null;
+      var jobs = [
+        db().from('schools').select('attention, address_line1, address_line2, city, state, zip, website, housing_page, cp_listing_page, products_offered, service_details, service_requirements, school_regulations, code, partner_status, listing_notes, rack_card_in_stock, poster_in_stock, rack_card_shipped, poster_shipped').eq('id', id).maybeSingle(),
+        db().from('school_dorms').select('name').eq('school_id', id).order('sort'),
+        opts.pricing ? db().from('school_pricing').select('product, regular, early_bird, notes').eq('school_id', id).order('sort') : Promise.resolve({ data: null }),
+        opts.manager ? db().from('school_flags').select('area, issue, action').eq('school_id', id).order('id') : Promise.resolve({ data: null })
+      ];
+      return Promise.all(jobs).then(function (r) {
+        if (r[0].error) throw fail(r[0].error);
+        var p = r[0].data || {};
+        var out = { dorms: (r[1].data || []).map(function (d) { return d.name; }) };
+        if (r[0].data) {
+          out.address = { attention: p.attention || '', line1: p.address_line1 || '', line2: p.address_line2 || '', city: p.city || '', state: p.state || '', zip: p.zip || '' };
+          out.website = p.website || '';
+          out.housingUrl = p.housing_page || '';
+          out.products = p.products_offered || '';
+          out.service = p.service_details || '';
+          if (!opts.schoolAdmin) {
+            out.code = p.code || '';
+            out.listingUrl = p.cp_listing_page || '';
+            out.requirements = p.service_requirements || '';
+            out.regulations = p.school_regulations || '';
+            out.marketing = { rackStock: p.rack_card_in_stock || '', posterStock: p.poster_in_stock || '', rackShipped: p.rack_card_shipped || '', posterShipped: p.poster_shipped || '' };
+          }
+          if (opts.listing) { out.partnerStatus = p.partner_status || ''; out.listingNotes = p.listing_notes || ''; }
+        }
+        if (r[2].data) out.pricing = r[2].data.map(function (x) { return { product: x.product, regular: x.regular == null ? '' : Number(x.regular), earlyBird: x.early_bird == null ? '' : Number(x.early_bird), notes: x.notes || '' }; });
+        if (r[3].data) out.flags = r[3].data;
+        return out;
+      });
+    });
+  }
+
+  /** The finance lines of Home's to-do strip (todoFor_ in Code.gs). */
+  function financeTodo(appNames) {
+    var today = new Date(), ymd = function (d) { return d.toISOString().slice(0, 10); };
+    var t0 = ymd(today), in14 = ymd(new Date(Date.now() + 14 * 86400000)), in30 = ymd(new Date(Date.now() + 30 * 86400000));
+    return Promise.all([
+      loadFinance(appNames),
+      db().from('tax_states').select('state, registered, frequency, due_day'),
+      db().from('tax_filings').select('state, period')
+    ]).then(function (r) {
+      var f = r[0], out = [];
+      var add = function (tone, n, one, many, href) { if (n) out.push({ tone: tone, count: n, label: n === 1 ? one : many, href: href }); };
+      add('warn', f.invoices.filter(function (i) { return i.status === 'Ready'; }).length, 'invoice ready to send from QuickBooks', 'invoices ready to send from QuickBooks', '#/finance?tab=invoices');
+      add('bad', f.invoices.filter(function (i) { return i.status === 'In QuickBooks' && i.due && i.due < t0; }).length, 'invoice overdue', 'invoices overdue', '#/finance?tab=invoices');
+      add('warn', f.due.length, 'lease invoice to prepare', 'lease invoices to prepare', '#/finance?tab=leases');
+      var filings = r[2].data || [], fdue = 0;
+      (r[1].data || []).filter(function (s) { return s.registered; }).forEach(function (s) {
+        filingPeriods({ state: s.state, registered: true, frequency: s.frequency, dueDay: s.due_day }).forEach(function (p) {
+          if (p.closed && !filings.some(function (x) { return x.state === s.state && x.period === p.period; }) && p.due <= in14) fdue++;
+        });
+      });
+      add('bad', fdue, 'sales tax filing due or overdue', 'sales tax filings due or overdue', '#/finance?tab=tax');
+      add('warn', f.exemptions.filter(function (e) { return e.status === 'Exempt' && e.expires && e.expires <= in30; }).length, 'exemption certificate expiring', 'exemption certificates expiring', '#/finance?tab=exemptions');
+      return out;
     });
   }
 
@@ -1812,6 +1898,8 @@
     startFromDb: startFromDb,
     sessionEmail: sessionEmail,
     portalData: portalData,
+    schoolProfile: schoolProfile,
+    financeTodo: financeTodo,
     loadThread: loadThread,
     sendMessage: sendMessage,
     loadThreads: loadThreads,
