@@ -11,6 +11,6 @@ window.PANGIA_CONFIG = {
   SUPABASE_URL: 'https://qqjsaqcgaxmwivswkxdp.supabase.co',
   SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_nUxAqqYYh6ikG0596Hd0mw_FM3qgg0i',
 
-  // On for local testing only. The live site keeps using Apps Script until this is switched on for everyone.
-  USE_SUPABASE: location.hostname === 'localhost'
+  // On for everyone since Dec 15, 2026. Set to false to fall back to Apps Script and the Google Sheet.
+  USE_SUPABASE: true
 };

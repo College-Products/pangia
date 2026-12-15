@@ -63,6 +63,8 @@ College Products rents and sells MicroChill combo appliances, loft kits, safes a
 
 Decision (Dec 10, 2026): move the data to **Supabase**. Build on the **Free plan**. Nihaal upgrades to Pro ($25/month) only when the full project is ready to launch. Free projects pause after 1 week of inactivity, so restore the project from the dashboard if needed.
 
+**Switched over (Dec 15, 2026):** the live site runs on Supabase (`USE_SUPABASE: true` in config.js). The Google Sheet is no longer edited by Pangia and stays as a backup. Apps Script still runs the CM, Delivery and Collection log sync into Supabase. Still on the Free plan: upgrade to Pro before school partners get access.
+
 **Why:** students and parents need fast, secure logins without Google accounts. We have 20,000+ orders a year. Each school must see only its own data, and Postgres row-level security enforces that.
 
 ### Architecture
