@@ -13,7 +13,7 @@ College Products rents and sells MicroChill combo appliances, loft kits, safes a
 - **Never paste secrets** (API keys, service role keys, passwords) into chat, code or commits. Use environment variables and Supabase secrets.
 - Student data is personal data. Store only what a feature needs, and lock it down with row-level security.
 - Don't rename Pangia to "Pangea". The spelling is intentional.
-- **Hidden private page: removed (Dec 15, 2026).** Its front-end code, styles and the `note` action are deleted from this repo. Don't bring it back. The live Apps Script project may still hold the old content until Nihaal deletes it there; never paste the whole repo Code.gs into the live project.
+- **Hidden private page: removed (Dec 15, 2026).** Its front-end code, styles and the `note` action are deleted from this repo. Don't bring it back. Also deleted from the live Apps Script project and redeployed the same day.
 
 ## Current system (as of Dec 2026)
 
