@@ -1251,7 +1251,32 @@
     return null;
   }
 
-  // School Admins see their school's accent color on buttons, links and charts. Everyone else keeps Pangia blue.
+  function hexHsl(h) {
+    var c = hexRgb(h).map(function (v) { return v / 255; });
+    var max = Math.max(c[0], c[1], c[2]), min = Math.min(c[0], c[1], c[2]), l = (max + min) / 2, d = max - min, hue = 0, s = 0;
+    if (d) {
+      s = d / (1 - Math.abs(2 * l - 1));
+      hue = max === c[0] ? ((c[1] - c[2]) / d) % 6 : max === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
+      hue = (hue * 60 + 360) % 360;
+    }
+    return [hue, s, l];
+  }
+  function hslHex(hue, s, l) {
+    var a = s * Math.min(l, 1 - l);
+    var f = function (n) { var k = (n + hue / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+    return rgbHex([f(0), f(8), f(4)]);
+  }
+  // Pangia's own shade, moved to the school's hue. Lightness stays, so text contrast stays the same.
+  function retint(base, hue) { var x = hexHsl(base); return hslHex(hue, x[1], x[2]); }
+  var TINT_LIGHT = { '--bg': '#F4F7FA', '--surface2': '#F4F7FA', '--hover': '#F1F5F9', '--border': '#E3E9F0', '--border-strong': '#D5DEE8',
+    '--nav': '#3E5166', '--muted': '#5A6B7E', '--chip': '#EEF4FA', '--track': '#EEF2F6', '--info-bg': '#EEF4FA', '--mute-bg': '#EEF1F4' };
+  var TINT_DARK = { '--bg': '#0B1622', '--surface': '#111F2E', '--surface2': '#172839', '--hover': '#1A2E42', '--border': '#22364A', '--border-strong': '#2C4560',
+    '--nav': '#C3D0DD', '--muted': '#93A4B7', '--chip': '#16324B', '--chip-ink': '#9CCBF2', '--link': '#9CCBF2', '--track': '#22364A', '--hero': '#0F3557',
+    '--info-bg': '#16324B', '--info': '#9CCBF2', '--mute-bg': '#1C2D3F' };
+  function tintVars(map, hue) { return Object.keys(map).map(function (k) { return k + ':' + (hue === null ? map[k] : retint(map[k], hue)); }).join(';'); }
+
+  // School Admins see their school's color through the portal: buttons, links, charts and a tinted background.
+  // Everyone else keeps Pangia blue.
   function applySchoolTheme() {
     var tag = document.getElementById('school-theme');
     var s = role() === 'School Admin' && state.data && state.data.schools[0];
@@ -1262,8 +1287,13 @@
     var dark = acc;
     for (var i = 0; i < 30 && contrastOf(dark, '#111F2E') < 3; i++) dark = shadeHex(dark, 1.08);
     if (contrastOf(dark, '#111F2E') < 3 || contrastOf(dark, '#FFFFFF') < 4.5) dark = '#276AA6';
-    var css = ':root{--accent:' + acc + ';--accent-hover:' + shadeHex(acc, 0.85) + '}.bigmark:not(.has-logo){background:' + acc + '}' +
-      '[data-theme="dark"]{--accent:' + dark + ';--accent-hover:' + shadeHex(dark, 1.1) + '}[data-theme="dark"] .bigmark:not(.has-logo){background:' + dark + '}';
+    // Gray or black school colors have no hue to tint with, so the background stays as it is.
+    var hsl = hexHsl(b.accent);
+    var tint = hsl[1] >= 0.15;
+    var css = ':root{--accent:' + acc + ';--accent-hover:' + shadeHex(acc, 0.85) + ';--brand:' + acc + ';--link:' + acc + ';--chip-ink:' + acc + ';--info:' + acc + ';--hero:' + acc +
+      (tint ? ';' + tintVars(TINT_LIGHT, hsl[0]) : '') + '}.bigmark:not(.has-logo){background:' + acc + '}' +
+      '[data-theme="dark"]{--accent:' + dark + ';--accent-hover:' + shadeHex(dark, 1.1) + ';--brand:' + dark +
+      ';' + tintVars(TINT_DARK, tint ? hsl[0] : null) + '}[data-theme="dark"] .bigmark:not(.has-logo){background:' + dark + '}';
     if (!tag) { tag = document.createElement('style'); tag.id = 'school-theme'; document.head.appendChild(tag); }
     tag.textContent = css;
   }
