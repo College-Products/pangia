@@ -235,8 +235,8 @@ tbody tr:hover { background: var(--hover); }
 .schoolhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; }
 .schoolhead .who { display: flex; align-items: center; gap: 16px; }
 .bigmark { width: 64px; height: 64px; border-radius: 18px; background: #054D80; color: #FFFFFF; font-family: var(--display); font-weight: 800; font-size: 22px; display: flex; align-items: center; justify-content: center; flex: none; }
-.bigmark.has-logo { background: #FFFFFF; border: 1px solid var(--border); padding: 6px; }
-.bigmark img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.bigmark.has-logo { background: #FFFFFF; border: 1px solid var(--border); padding: 8px 10px; width: auto; min-width: 64px; max-width: 220px; }
+.bigmark img { height: 100%; width: auto; max-width: 100%; object-fit: contain; display: block; }
 .parts { flex: 1; display: flex; flex-direction: column; gap: 10px; }
 .part { display: flex; flex-direction: column; gap: 4px; }
 .part .top { display: flex; justify-content: space-between; font-size: 13px; }

@@ -1258,11 +1258,12 @@
     var b = s && schoolBrand(s.name);
     var acc = b && b.accent && readableAccent(b.accent);
     if (!acc) { if (tag) tag.remove(); return; }
-    var css = ':root{--accent:' + acc + ';--accent-hover:' + shadeHex(acc, 0.85) + '}.bigmark{background:' + acc + '}';
-    // Dark mode only takes it when it still stands out on the dark background.
-    var darkOk = contrastOf(acc, '#111F2E') >= 3;
-    css += '[data-theme="dark"]{' + (darkOk ? '--accent:' + acc + ';--accent-hover:' + shadeHex(acc, 1.12) : '--accent:#276AA6;--accent-hover:#2F7BBF') + '}' +
-      (darkOk ? '' : '[data-theme="dark"] .bigmark{background:#054D80}');
+    // Dark mode: lighten until it stands out on the dark background (3:1) while white text still reads on it (4.5:1).
+    var dark = acc;
+    for (var i = 0; i < 30 && contrastOf(dark, '#111F2E') < 3; i++) dark = shadeHex(dark, 1.08);
+    if (contrastOf(dark, '#111F2E') < 3 || contrastOf(dark, '#FFFFFF') < 4.5) dark = '#276AA6';
+    var css = ':root{--accent:' + acc + ';--accent-hover:' + shadeHex(acc, 0.85) + '}.bigmark:not(.has-logo){background:' + acc + '}' +
+      '[data-theme="dark"]{--accent:' + dark + ';--accent-hover:' + shadeHex(dark, 1.1) + '}[data-theme="dark"] .bigmark:not(.has-logo){background:' + dark + '}';
     if (!tag) { tag = document.createElement('style'); tag.id = 'school-theme'; document.head.appendChild(tag); }
     tag.textContent = css;
   }
