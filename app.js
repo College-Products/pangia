@@ -1017,6 +1017,7 @@
       if (!isRefresh) countUp($('#app'));
       startAutoRefresh();
     }
+    if (useDb()) { applySchoolTheme(); fillLogos(); }
     if (route.name === 'school' && r !== 'School Admin') loadSchool(route.school);
     if (route.name === 'map') initMap(route.query);
     if (route.name === 'season') { loadSeason(); startSeasonRefresh(); }
@@ -1211,6 +1212,96 @@
   /* School detail (Manager, Campus Manager)                          */
   /* ---------------------------------------------------------------- */
 
+  /* ---------------------------------------------------------------- */
+  /* School logo and accent color                                     */
+  /* ---------------------------------------------------------------- */
+
+  function schoolBrand(name) { return useDb() && window.PangiaDB ? PangiaDB.brandFor(name) : null; }
+
+  // The school's mark: initials now, swapped for the logo by fillLogos() once its link is ready.
+  function brandMark(name) {
+    return '<div class="bigmark" aria-hidden="true" data-logo-school="' + esc(name) + '">' + esc(initials(name)) + '</div>';
+  }
+
+  function fillLogos() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-logo-school]'), function (el) {
+      var b = schoolBrand(el.getAttribute('data-logo-school'));
+      if (!b || !b.logoPath) return;
+      PangiaDB.logoUrl(b.logoPath).then(function (url) {
+        if (!url || !el.isConnected) return;
+        var img = document.createElement('img');
+        img.alt = '';
+        img.src = url;
+        img.onload = function () { el.textContent = ''; el.appendChild(img); el.classList.add('has-logo'); };
+      }, function (err) { console.warn('Logo failed', err.detail || err); });
+    });
+  }
+
+  function hexRgb(h) { return [1, 3, 5].map(function (i) { return parseInt(h.substr(i, 2), 16); }); }
+  function rgbHex(c) { return '#' + c.map(function (v) { return ('0' + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2); }).join('').toUpperCase(); }
+  function lumOf(h) {
+    var c = hexRgb(h).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  function contrastOf(a, b) { var x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+  function shadeHex(h, f) { return rgbHex(hexRgb(h).map(function (v) { return v * f; })); }
+  // Darkens a color until white text on it is easy to read (4.5:1).
+  function readableAccent(h) {
+    for (var i = 0; i < 40; i++) { if (contrastOf(h, '#FFFFFF') >= 4.5) return h; h = shadeHex(h, 0.92); }
+    return null;
+  }
+
+  // School Admins see their school's accent color on buttons, links and charts. Everyone else keeps Pangia blue.
+  function applySchoolTheme() {
+    var tag = document.getElementById('school-theme');
+    var s = role() === 'School Admin' && state.data && state.data.schools[0];
+    var b = s && schoolBrand(s.name);
+    var acc = b && b.accent && readableAccent(b.accent);
+    if (!acc) { if (tag) tag.remove(); return; }
+    var css = ':root{--accent:' + acc + ';--accent-hover:' + shadeHex(acc, 0.85) + '}.bigmark{background:' + acc + '}';
+    // Dark mode only takes it when it still stands out on the dark background.
+    var darkOk = contrastOf(acc, '#111F2E') >= 3;
+    css += '[data-theme="dark"]{' + (darkOk ? '--accent:' + acc + ';--accent-hover:' + shadeHex(acc, 1.12) : '--accent:#276AA6;--accent-hover:#2F7BBF') + '}' +
+      (darkOk ? '' : '[data-theme="dark"] .bigmark{background:#054D80}');
+    if (!tag) { tag = document.createElement('style'); tag.id = 'school-theme'; document.head.appendChild(tag); }
+    tag.textContent = css;
+  }
+
+  function brandCard(name) {
+    var b = schoolBrand(name) || {};
+    var acc = b.accent || '';
+    return '<section class="card" aria-labelledby="brand-h"><div class="card-head"><h2 id="brand-h">Logo and color</h2><span class="hint">Shown to this school\'s staff</span></div>' +
+      '<form id="brand-form" data-school="' + esc(name) + '" style="display:flex;flex-direction:column;gap:12px">' +
+      '<div class="field"><label for="br-logo">Logo</label><input id="br-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"></div>' +
+      '<p class="small muted" style="margin:0">' + (b.logoPath ? 'A logo is on file. Pick a new file to replace it.' : 'No logo yet. PNG, JPG, WebP or SVG, up to 1 MB.') + '</p>' +
+      (b.logoPath ? '<label class="row" style="gap:8px"><input type="checkbox" name="removeLogo"> Remove the logo</label>' : '') +
+      '<div class="field"><label for="br-accent">Accent color</label><div class="row" style="gap:8px">' +
+      '<input id="br-pick" type="color" aria-label="Pick a color" value="' + esc(acc || '#054D80') + '" style="width:48px;height:36px;padding:2px">' +
+      '<input id="br-accent" name="accent" maxlength="7" autocomplete="off" placeholder="#054D80" value="' + esc(acc) + '" style="width:120px"></div></div>' +
+      '<p class="small muted" style="margin:0">Leave the color blank to use Pangia blue. Colors too light for white text are darkened automatically.</p>' +
+      '<button type="submit" class="btn primary" style="align-self:flex-start">Save</button></form></section>';
+  }
+
+  function saveBrand(form) {
+    var name = form.getAttribute('data-school');
+    var el = form.elements;
+    var accent = el.accent.value.trim();
+    if (accent && !/^#?[0-9a-fA-F]{6}$/.test(accent)) { toast('Type the color like #054D80, or leave it blank.', true); return; }
+    if (accent && accent.charAt(0) !== '#') accent = '#' + accent;
+    var btn = form.querySelector('[type="submit"]');
+    btn.disabled = true; btn.textContent = 'Saving...';
+    PangiaDB.saveSchoolBrand(name, { accent: accent, file: el.logo.files[0] || null, removeLogo: !!(el.removeLogo && el.removeLogo.checked) })
+      .then(function () {
+        toast('Logo and color saved');
+        var card = form.closest('section');
+        if (card) card.outerHTML = brandCard(name);
+        fillLogos();
+      }, function (err) {
+        toast(err.message || 'Could not save the logo and color.', true);
+        btn.disabled = false; btn.textContent = 'Save';
+      });
+  }
+
   function viewSchoolShell(name) {
     var s = state.data.schools.filter(function (x) { return x.name === name; })[0];
     if (!s) return '<div class="empty">That school was not found, or it isn\'t assigned to you. <a href="#/">Go home</a></div>';
@@ -1221,7 +1312,7 @@
       s.products.map(function (p) { return '<span class="badge b-info">' + esc(p.label) + '</span>'; }).join('');
     var cm = safeUrl(s.cmLogUrl);
     return '<nav class="crumbs" aria-label="Breadcrumb">' + back + icon('chev', 14, 2) + '<span aria-current="page" style="color:var(--ink);font-weight:500">' + esc(s.name) + '</span></nav>' +
-      '<header class="schoolhead"><div class="who"><div class="bigmark" aria-hidden="true">' + esc(initials(s.name)) + '</div>' +
+      '<header class="schoolhead"><div class="who">' + brandMark(s.name) +
       '<div style="display:flex;flex-direction:column;gap:8px"><h1 class="h1">' + esc(s.name) + '</h1><div class="row" style="gap:8px">' + chips + '</div></div></div>' +
       '<div class="row"><button type="button" class="btn" data-action="copy-link">' + icon('link', 16, 2) + 'Copy link</button>' +
       (pin ? '<a class="btn" href="#/map?school=' + encodeURIComponent(s.name) + '">' + icon('map', 16, 2) + 'Show on map</a>' : '') +
@@ -1379,7 +1470,7 @@
 
     var contractsCard = docs ? contractRecords(s.name, res, mgr) : '';
     var ob = res.onboarding, obCard = onboardingCard(ob, s.name), obFirst = ob && ob.started && ob.done < ob.total;
-    body.innerHTML = '<div class="grid">' + (obFirst ? obCard : '') + (s.health ? health : '') + contract + stock + contactsCard(s.name, res.contacts || [], res.contactHistory) + storageCard(s.name, res.storage, res.storageHistory) + contractsCard + (can('logs') || role() === 'Campus Manager' ? logs : '') + profileCard(res.profile) + schoolAssetsCard(res.profile) + marketingKitCard(s.name) + billingCard(res.billing, s.name) + (can('inventory') ? inventoryCard(res.inventory, s.name) : '') + (obFirst ? '' : obCard) + people + activity + reg + editor + '</div>';
+    body.innerHTML = '<div class="grid">' + (obFirst ? obCard : '') + (s.health ? health : '') + contract + stock + contactsCard(s.name, res.contacts || [], res.contactHistory) + storageCard(s.name, res.storage, res.storageHistory) + contractsCard + (can('logs') || role() === 'Campus Manager' ? logs : '') + profileCard(res.profile) + schoolAssetsCard(res.profile) + marketingKitCard(s.name) + (mgr && useDb() ? brandCard(s.name) : '') + billingCard(res.billing, s.name) + (can('inventory') ? inventoryCard(res.inventory, s.name) : '') + (obFirst ? '' : obCard) + people + activity + reg + editor + '</div>';
   }
 
   function contractRecords(schoolName, res, editable) {
@@ -1489,7 +1580,7 @@
     var d = state.data;
     var s = d.schools[0];
     if (!s) return '<div class="empty">No school is assigned to your account yet. Ask your College Products contact to set this up.</div>';
-    return '<header class="schoolhead"><div class="who"><div class="bigmark" aria-hidden="true">' + esc(initials(s.name)) + '</div>' +
+    return '<header class="schoolhead"><div class="who">' + brandMark(s.name) +
       '<div style="display:flex;flex-direction:column;gap:8px"><span class="eyebrow">' + greeting() + ', ' + esc(firstName(d.user.name)) + '</span><h1 class="h1">' + esc(s.name) + '</h1>' +
       '<div class="row" style="gap:8px"><span class="badge b-good">Partner school</span>' + s.products.map(function (p) { return '<span class="badge b-info">' + esc(p.label) + '</span>'; }).join('') + '</div></div></div></header>' +
       (useDb() ? '<div id="portal-body" style="margin-bottom:20px"><div class="grid"><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div></div></div>' : '') +
@@ -4286,6 +4377,8 @@
   });
 
   document.addEventListener('input', function (e) {
+    if (e.target.id === 'br-pick') { var bra = document.getElementById('br-accent'); if (bra) bra.value = e.target.value.toUpperCase(); return; }
+    if (e.target.id === 'br-accent' && /^#[0-9a-fA-F]{6}$/.test(e.target.value.trim())) { var brp = document.getElementById('br-pick'); if (brp) brp.value = e.target.value.trim(); }
     if (e.target.id === 'school-search') {
       state.search = e.target.value;
       var rows = $('#school-rows');
@@ -4355,6 +4448,7 @@
 
   document.addEventListener('submit', function (e) {
     var form = e.target;
+    if (form.id === 'brand-form') { e.preventDefault(); return saveBrand(form); }
     if (form.id === 'invoice-form') {
       e.preventDefault();
       var iv2 = readInvoiceForm();

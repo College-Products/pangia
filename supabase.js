@@ -98,7 +98,7 @@
   function startFromDb(picture) {
     return Promise.all([
       rpc('my_access'),
-      db().from('schools').select('id, name, hidden, cm_log_url, delivery_log_url, collection_log_url, cm_open_tasks').order('name'),
+      db().from('schools').select('id, name, hidden, cm_log_url, delivery_log_url, collection_log_url, cm_open_tasks, logo_path, accent').order('name'),
       db().auth.getUser(),
       db().from('app_links').select('name, url, icon, kind').order('sort')
     ]).then(function (r) {
@@ -107,6 +107,8 @@
       if (!a) { var na = new Error('This email is not set up in Pangia.'); na.code = 'not_authorized'; na.email = email; throw na; }
       if (r[1].error) throw fail(r[1].error);
       schoolsCache = null;
+      brandByKey = {};
+      r[1].data.forEach(function (s) { if (s.logo_path || s.accent) brandByKey[norm(s.name)] = { logoPath: s.logo_path || null, accent: s.accent || null }; });
       var roleName = TEAM_ROLE_NAMES[a.role] || 'School Admin';
       var caps = a.caps || [];
       var has = function (c) { return a.role === 'manager' || caps.indexOf(c) !== -1; };
@@ -137,6 +139,53 @@
       if (has('storage')) out.storage = [];
       if (has('assets')) out.assetOptions = { categories: ASSET_CATEGORIES, audiences: ASSET_AUDIENCES, roles: Object.keys(TEAM_ROLE_KEYS).filter(function (k) { return k !== 'School Admin'; }) };
       return out;
+    });
+  }
+
+  /* School logo and accent color. Logos live in the private school-logos bucket as <school id>-<timestamp>.<ext>. */
+  var brandByKey = {};
+  var logoUrlCache = {};
+  var LOGO_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
+
+  function brandFor(schoolName) { return brandByKey[norm(schoolName)] || null; }
+
+  /** A short-lived link to a logo file (1 hour, reused for 50 minutes). */
+  function logoUrl(path) {
+    if (!path) return Promise.resolve('');
+    var c = logoUrlCache[path];
+    if (c && c.until > Date.now()) return Promise.resolve(c.url);
+    return db().storage.from('school-logos').createSignedUrl(path, 3600).then(function (res) {
+      if (res.error) throw fail(res.error);
+      logoUrlCache[path] = { url: res.data.signedUrl, until: Date.now() + 50 * 60000 };
+      return res.data.signedUrl;
+    });
+  }
+
+  /** Managers: save a school's accent color, and upload or remove its logo. opts: { accent, file, removeLogo }. */
+  function saveSchoolBrand(schoolName, opts) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(schoolName, schools);
+      if (!id) throw new Error('That school is not in Supabase yet.');
+      var accent = opts.accent ? String(opts.accent).toUpperCase() : null;
+      if (accent && !/^#[0-9A-F]{6}$/.test(accent)) throw new Error('Pick a color like #054D80.');
+      var old = (brandFor(schoolName) || {}).logoPath || null;
+      var step = Promise.resolve(opts.removeLogo ? null : old);
+      if (opts.file) {
+        var ext = LOGO_TYPES[opts.file.type];
+        if (!ext) throw new Error('Use a PNG, JPG, WebP or SVG file.');
+        if (opts.file.size > 1048576) throw new Error('Logos must be 1 MB or smaller.');
+        var path = id + '-' + Date.now() + '.' + ext;
+        step = db().storage.from('school-logos').upload(path, opts.file, { contentType: opts.file.type, upsert: false })
+          .then(function (res) { if (res.error) throw fail(res.error); return path; });
+      }
+      return step.then(function (path) {
+        return db().from('schools').update({ logo_path: path, accent: accent }).eq('id', id).then(function (res) {
+          if (res.error) throw fail(res.error);
+          brandByKey[norm(schoolName)] = { logoPath: path, accent: accent };
+          if (old && old !== path) db().storage.from('school-logos').remove([old]).then(null, function () {});
+          return brandByKey[norm(schoolName)];
+        });
+      });
     });
   }
 
@@ -1889,6 +1938,9 @@
   }
 
   window.PangiaDB = {
+    brandFor: brandFor,
+    logoUrl: logoUrl,
+    saveSchoolBrand: saveSchoolBrand,
     loadInventory: loadInventory,
     schoolStock: schoolStock,
     loadTrends: loadTrends,
