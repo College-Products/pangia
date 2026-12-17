@@ -594,6 +594,7 @@ tr.grpstart td { border-top: 1px solid var(--border-strong, var(--border)); }
 .sprog { height: 8px; border-radius: 6px; background: var(--surface2); overflow: hidden; margin-bottom: 4px; }
 .sprog i { display: block; height: 100%; background: #1F6FB5; border-radius: 6px; }
 .sprog i.good { background: #3F8F2E; } .sprog i.bad { background: #C2410C; }
+.sprog i.alt { background: var(--accent2, #7FB0DC); }
 #season-body { display: flex; flex-direction: column; gap: 20px; }
 .rs-need { color: #C2410C; }
 

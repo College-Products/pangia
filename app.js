@@ -1246,6 +1246,8 @@
   }
   function contrastOf(a, b) { var x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
   function shadeHex(h, f) { return rgbHex(hexRgb(h).map(function (v) { return v * f; })); }
+  // Moves a color toward white by f (0 to 1). Used for the school's lighter second shade.
+  function tintHex(h, f) { return rgbHex(hexRgb(h).map(function (v) { return v + (255 - v) * f; })); }
   // Darkens a color until white text on it is easy to read (4.5:1).
   function readableAccent(h) {
     for (var i = 0; i < 40; i++) { if (contrastOf(h, '#FFFFFF') >= 4.5) return h; h = shadeHex(h, 0.92); }
@@ -1291,9 +1293,9 @@
     // Gray or black school colors have no hue to tint with, so the background stays as it is.
     var hsl = hexHsl(b.accent);
     var tint = hsl[1] >= 0.15;
-    var css = ':root{--accent:' + acc + ';--accent-hover:' + shadeHex(acc, 0.85) + ';--brand:' + acc + ';--link:' + acc + ';--chip-ink:' + acc + ';--info:' + acc + ';--hero:' + acc +
+    var css = ':root{--accent:' + acc + ';--accent2:' + tintHex(acc, 0.45) + ';--accent-hover:' + shadeHex(acc, 0.85) + ';--brand:' + acc + ';--link:' + acc + ';--chip-ink:' + acc + ';--info:' + acc + ';--hero:' + acc +
       (tint ? ';' + tintVars(TINT_LIGHT, hsl[0]) : '') + '}.bigmark:not(.has-logo){background:' + acc + '}' +
-      '[data-theme="dark"]{--accent:' + dark + ';--accent-hover:' + shadeHex(dark, 1.1) + ';--brand:' + dark +
+      '[data-theme="dark"]{--accent:' + dark + ';--accent2:' + tintHex(dark, 0.45) + ';--accent-hover:' + shadeHex(dark, 1.1) + ';--brand:' + dark +
       ';' + tintVars(TINT_DARK, tint ? hsl[0] : null) + '}[data-theme="dark"] .bigmark:not(.has-logo){background:' + dark + '}';
     if (!tag) { tag = document.createElement('style'); tag.id = 'school-theme'; document.head.appendChild(tag); }
     tag.textContent = css;
@@ -1850,7 +1852,7 @@
     var byProduct = '<section class="card" aria-labelledby="pt-prod"><div class="card-head"><h2 id="pt-prod">Rentals by product</h2><span class="hint">Ordered this year</span></div>' +
       (prods.length ? '<div style="display:flex;flex-direction:column;gap:10px">' + prods.map(function (x) {
         return '<div style="display:grid;grid-template-columns:110px 1fr 48px;gap:10px;align-items:center"><span class="small" style="font-weight:600">' + esc(x.label) + '</span>' +
-          '<div class="sprog"><i style="width:' + Math.round(x.ordered / pmax * 100) + '%"></i></div><span class="small" style="text-align:right">' + fmtNum(x.ordered) + '</span></div>';
+          '<div class="sprog"><i class="alt" style="width:' + Math.round(x.ordered / pmax * 100) + '%"></i></div><span class="small" style="text-align:right">' + fmtNum(x.ordered) + '</span></div>';
       }).join('') + '</div>' : '<div class="empty">No rentals ordered yet this year.</div>') + '</section>';
 
     // The charts open the portal grid. portalCards adds the other cards and closes it, so they all pack together.
