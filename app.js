@@ -1838,7 +1838,8 @@
       ['Priority', function (r) { return esc(r.priority); }],
       ['Added', function (r) { return '<span class="small">' + esc(r.added ? fmtYmd(r.added) : '') + '</span>'; }],
       ['Status', function (r) { return logStatusBadge(r.status); }],
-      ['Completed', function (r) { return '<span class="small">' + esc([r.completedBy, r.completed ? fmtYmd(r.completed) : ''].filter(Boolean).join(', ')) + '</span>' + (r.notes ? '<div class="small muted">' + esc(r.notes) + '</div>' : ''); }]
+      ['Completed', function (r) { return '<span class="small">' + esc([r.completedBy, r.completed ? fmtYmd(r.completed) : ''].filter(Boolean).join(', ')) + '</span>'; }],
+      ['Notes', function (r) { return r.notes ? '<span class="small">' + esc(r.notes) + '</span>' : ''; }]
     ],
     cmPay: [
       ['Pay', function (r) { return r.pay ? '<span class="small">' + esc([r.pay.type, r.pay.perJob, r.pay.hours ? r.pay.hours + ' h' : ''].filter(Boolean).join(', ')) + '</span>' + (r.pay.paid ? '<div class="small muted">Paid ' + esc(fmtYmd(r.pay.paid)) + (r.pay.paidBy ? ' by ' + esc(r.pay.paidBy) : '') + '</div>' : '') : ''; }]
@@ -1849,7 +1850,8 @@
       ['Product', function (r) { return esc(r.product) + (r.upgrades ? '<div class="small muted">' + esc(r.upgrades) + '</div>' : ''); }],
       ['Run', function (r) { return esc(r.run); }],
       ['Status', function (r) { return logStatusBadge(r.status); }],
-      ['Collected', function (r) { return '<span class="small">' + esc([r.collectedBy, r.collected ? fmtYmd(r.collected) : ''].filter(Boolean).join(', ')) + '</span>' + (r.notes ? '<div class="small muted">' + esc(r.notes) + '</div>' : ''); }]
+      ['Collected', function (r) { return '<span class="small">' + esc([r.collectedBy, r.collected ? fmtYmd(r.collected) : ''].filter(Boolean).join(', ')) + '</span>'; }],
+      ['Notes', function (r) { return r.notes ? '<span class="small">' + esc(r.notes) + '</span>' : ''; }]
     ],
     portalCm: [
       ['Hall and room', hallRoom],
