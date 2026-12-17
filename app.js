@@ -1650,7 +1650,11 @@
     var box = $('#portal-body');
     if (!s || !box) return;
     loadThreadInto(s.name, 'school');
-    PangiaDB.portalData(s.name).then(function (p) {
+    // A School Admin who is also the Campus Manager gets the full, editable logs in place of the read-only tables.
+    var cmLogs = state.data.user.alsoCm ? PangiaDB.loadLogRows(s.name, false).then(null, function (err) { console.warn('Log rows failed', err.detail || err); return null; }) : Promise.resolve(null);
+    Promise.all([PangiaDB.portalData(s.name), cmLogs]).then(function (both) {
+      var p = both[0];
+      p.logRows = both[1];
       p.openTasks = s.openTasks;
       var b = $('#portal-body');
       if (b) b.innerHTML = portalCards(p);
@@ -1792,7 +1796,8 @@
     state.portal = p;
     // Main column: charts, season, stock, programs. Sidebar: people and the marketing kit.
     return portalDashboard(p) + stock + '</div><div class="portal-pair">' + season + programsCard(p.programs, p.schoolId, false) + '</div>' + invoices +
-      '</div><div class="stack portal-side">' + kit + collegeCard(p.collegeContacts) + '</div></div>' + rentalsCard(p) + portalLogCards(p.logs);
+      '</div><div class="stack portal-side">' + kit + collegeCard(p.collegeContacts) + '</div></div>' + rentalsCard(p) +
+      (p.logRows ? '<div class="grid" style="margin-top:20px">' + schoolLogCards(state.data.schools[0], p.logRows) + '</div>' : portalLogCards(p.logs));
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
@@ -1813,9 +1818,9 @@
     };
     var kpis = '<div class="kpis" style="margin-bottom:20px">' +
       kpi('Active rentals', fmtNum(p.rentals.length), fmtNum(units) + ' units', 'pt-rent') +
-      kpi('Open CM tasks', p.openTasks == null ? 'None' : fmtNum(p.openTasks), p.openTasks == null ? 'No CM Log linked yet' : p.openTasks ? 'Pending on your CM Log' : 'All caught up', p.logs && (p.logs.cm || []).length ? 'pl-cm-h' : '') +
+      kpi('Open CM tasks', p.openTasks == null ? 'None' : fmtNum(p.openTasks), p.openTasks == null ? 'No CM Log linked yet' : p.openTasks ? 'Pending on your CM Log' : 'All caught up', p.logRows ? 'lg-cm-h' : p.logs && (p.logs.cm || []).length ? 'pl-cm-h' : '') +
       (p.logs && (p.logs.collection || []).length
-        ? kpi('Open pickups', fmtNum(p.logs.collection.filter(function (r) { return LOG_OPEN.test(r.status || ''); }).length), 'of ' + fmtNum(p.logs.collection.length) + ' on your Collection Log', 'pl-col-h')
+        ? kpi('Open pickups', fmtNum(p.logs.collection.filter(function (r) { return LOG_OPEN.test(r.status || ''); }).length), 'of ' + fmtNum(p.logs.collection.length) + ' on your Collection Log', p.logRows ? 'lg-col-h' : 'pl-col-h')
         : kpi('Pickups left', spr && spr.orders ? fmtNum(spr.orders - spr.done) : '0', spr && spr.orders ? 'of ' + fmtNum(spr.orders) + ' spring pickups' : 'None scheduled', 'pt-season')) +
       kpi(next ? 'Days to ' + next[1] : 'Next date', next ? fmtNum(days) : 'Not set', next ? fmtYmd(next[0]) : 'Add move-in and move-out dates below', next ? 'pt-season' : 'reg-h') + '</div>';
 
@@ -3070,7 +3075,7 @@
         : '<span class="muted">' + (p.role === 'Campus Manager' || p.role === 'School Admin' ? 'None picked' : 'All schools') + '</span>';
       return '<tr' + (p.status === 'Inactive' ? ' class="inactive"' : '') + '><td><b>' + esc(p.name || p.email) + '</b>' + (p.me ? ' <span class="chip">You</span>' : '') +
         (p.name ? '<div class="small muted">' + esc(p.email) + '</div>' : '') + '</td>' +
-        '<td>' + esc(p.role) + '</td><td class="small">' + scope + '</td>' +
+        '<td>' + esc(p.role) + (p.alsoCm && p.role === 'School Admin' ? '<div class="small muted">Also Campus Manager</div>' : '') + '</td><td class="small">' + scope + '</td>' +
         '<td class="small">' + (p.signedIn ? 'Yes' : '<span class="muted">Not yet</span>') + '</td>' +
         '<td><span class="badge sm ' + (p.status === 'Active' ? 'b-good' : 'b-mute') + '">' + esc(p.status) + '</span></td>' +
         '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-person" data-id="' + esc(p.id) + '" title="Edit" aria-label="Edit ' + esc(p.name || p.email) + '">' + icon('pencil', 15, 2) + '</button></td></tr>';
@@ -3097,6 +3102,8 @@
         ALL_ROLES.map(function (r) { return '<option' + (r === v.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></div>' +
       (p ? '<div class="field"><label for="pm-status">Status</label><select id="pm-status" name="status"' + (p.me ? ' disabled' : '') + '>' +
         ['Active', 'Inactive'].map(function (s) { return '<option' + (s === v.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></div>' : '') +
+      '<div class="field full" id="pm-alsocm-wrap"' + (v.role === 'School Admin' ? '' : ' hidden') + '><label class="checkline"><input type="checkbox" id="pm-alsocm" name="alsoCm"' + (v.alsoCm ? ' checked' : '') + '> Also the Campus Manager for these schools</label>' +
+        '<span class="small muted">They can edit the CM Log and Collection Log, see student details on them, and get the Google Sheets.</span></div>' +
       '<div class="field full"><span class="legend-title" style="margin-bottom:4px">Schools</span>' +
       '<input type="search" id="pm-filter" placeholder="Filter schools" autocomplete="off" aria-label="Filter schools" style="margin-bottom:6px">' +
       '<div id="pm-schools" style="max-height:220px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 12px">' +
@@ -3112,6 +3119,8 @@
   function personHint() {
     var r = $('#pm-role'), h = $('#pm-hint');
     if (!r || !h) return;
+    var w = $('#pm-alsocm-wrap');
+    if (w) w.hidden = r.value !== 'School Admin';
     h.textContent = r.value === 'Campus Manager' || r.value === 'School Admin' ? 'Pick the schools this person covers. They only see these schools.'
       : r.value === 'Manager' ? 'Managers see every school.' : 'Leave all unchecked to see every school, or pick schools to limit what they see.';
   }
@@ -4902,7 +4911,7 @@
     if (form.id === 'person-form') {
       e.preventDefault();
       var pe = form.elements;
-      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active',
+      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active', alsoCm: !!(pe.alsoCm && pe.alsoCm.checked),
         schools: Array.prototype.slice.call(form.querySelectorAll('input[name="schools"]:checked')).map(function (i) { return i.value; }) };
       var pbtn = form.querySelector('[type="submit"]');
       pbtn.disabled = true; pbtn.textContent = 'Saving...';
