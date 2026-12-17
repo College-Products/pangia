@@ -1714,7 +1714,7 @@
       }
     }
     state.portal = p;
-    return portalDashboard(p) + '<div class="grid">' + season + stock + contract + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + invoices + kit + '</div>' + rentalsCard(p);
+    return portalDashboard(p) + '<div class="grid">' + season + stock + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + invoices + kit + '</div>' + rentalsCard(p);
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
