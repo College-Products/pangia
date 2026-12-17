@@ -266,7 +266,7 @@
           return r ? { orders: Number(r.orders) || 0, done: Number(r.done) || 0, units: Number(r.units) || 0, unitsDone: Number(r.units_done) || 0, due: r.due || '', lastDone: r.last_done || '' } : null;
         });
       };
-      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id }), rpc('college_contacts').then(null, function () { return []; })]).then(function (r) {
+      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id }), rpc('college_contacts').then(null, function () { return []; }), rpc('portal_logs', { p_school: id }).then(null, function () { return null; })]).then(function (r) {
         var p = r[0] || {};
         var stock = mine(r[4]).filter(function (x) { return Number(x.ordered) > 0 || x.in_stock != null; })
           .map(function (x) { return { label: x.category, ordered: Number(x.ordered) || 0, inStock: x.in_stock == null ? null : Number(x.in_stock) }; })
@@ -277,7 +277,56 @@
             lines: (o.lines || []).map(function (l) { return { name: String(l.name || '').trim(), qty: Number(l.qty) || 0, term: l.term || '' }; }) };
         });
         return { contract: p.contract || null, invoices: p.invoices || [], kit: p.kit || [], season: { delivery: r[1], fall: r[2], spring: r[3] }, stock: stock,
-          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [], collegeContacts: r[6] || [] };
+          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [], collegeContacts: r[6] || [], logs: r[7] || null };
+      });
+    });
+  }
+
+  /* ---- Logs in Pangia (phase 1: a copy of the Google Sheets, refreshed by Apps Script) ---- */
+
+  // Every row of a query, 1,000 at a time (Supabase sends at most 1,000 per request).
+  function allRows(build) {
+    var out = [];
+    function page(from) {
+      return build().range(from, from + 999).then(function (res) {
+        if (res.error) throw fail(res.error);
+        out = out.concat(res.data || []);
+        return (res.data || []).length === 1000 ? page(from + 1000) : out;
+      });
+    }
+    return page(0);
+  }
+
+  /** One school's CM Log and Collection Log rows. Staff with the logs cap and Campus Managers. withPay adds Office Use (Managers, Finance). */
+  function loadLogRows(schoolName, withPay) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(schoolName, schools);
+      if (!id) return { cm: [], collection: [], syncedAt: null };
+      return Promise.all([
+        allRows(function () {
+          return db().from('cm_tasks').select('id, row_no, order_number, student_id, student_name, hall, room, phone, action_required, upgrades, services, priority, task_notes, date_added, status, completed_by, date_completed, notes' +
+            (withPay ? ', cm_task_office(compensation_type, pay_per_job, hours_worked, date_paid, paid_by)' : '')).eq('school_id', id).order('row_no');
+        }),
+        allRows(function () {
+          return db().from('collection_tasks').select('row_no, student_name, student_id, phone, hall, room, product, upgrades, services, run, status, collected_by, date_collected, notes').eq('school_id', id).order('row_no');
+        }),
+        db().from('log_syncs').select('kind, synced_at').eq('school_id', id)
+      ]).then(function (r) {
+        var synced = (r[2].data || []).map(function (x) { return x.synced_at; }).sort().pop() || null;
+        return {
+          syncedAt: synced,
+          cm: r[0].map(function (t) {
+            var o = Array.isArray(t.cm_task_office) ? t.cm_task_office[0] : t.cm_task_office;
+            return { order: t.order_number || '', studentId: t.student_id || '', student: t.student_name || '', hall: t.hall || '', room: t.room || '', phone: t.phone || '',
+              action: t.action_required || '', upgrades: t.upgrades || '', services: t.services || '', priority: t.priority || '', taskNotes: t.task_notes || '',
+              added: t.date_added || '', status: t.status || '', completedBy: t.completed_by || '', completed: t.date_completed || '', notes: t.notes || '',
+              pay: o ? { type: o.compensation_type || '', perJob: o.pay_per_job || '', hours: o.hours_worked || '', paid: o.date_paid || '', paidBy: o.paid_by || '' } : null };
+          }),
+          collection: r[1].map(function (c) {
+            return { student: c.student_name || '', studentId: c.student_id || '', phone: c.phone || '', hall: c.hall || '', room: c.room || '', product: c.product || '',
+              upgrades: c.upgrades || '', services: c.services || '', run: c.run || '', status: c.status || '', collectedBy: c.collected_by || '', collected: c.date_collected || '', notes: c.notes || '' };
+          })
+        };
       });
     });
   }
@@ -1936,6 +1985,7 @@
   }
 
   window.PangiaDB = {
+    loadLogRows: loadLogRows,
     brandFor: brandFor,
     logoUrl: logoUrl,
     saveSchoolBrand: saveSchoolBrand,

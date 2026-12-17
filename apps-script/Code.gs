@@ -546,6 +546,65 @@ function testSupabaseLogSync() {
   console.log(out || 'Not set up yet: add SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET in Project Settings, Script Properties.');
 }
 
+/**
+ * Logs in Pangia, phase 1: copies every CM Log and Collection Log row to Supabase (the sync-log-rows function).
+ * Only logs whose Sheet changed since the last copy are sent. Stops after 4.5 minutes and carries on next run.
+ * Uses the same Script Properties as pushLogsToSupabase_. Run setupLogRowsSync() once to start the 15-minute timer.
+ */
+function syncLogRows() {
+  const props = PropertiesService.getScriptProperties();
+  const base = props.getProperty('SUPABASE_LOGS_URL');
+  const secret = props.getProperty('SUPABASE_LOGS_SECRET');
+  if (!base || !secret) return 'Not set up yet: add SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET in Script Properties.';
+  const url = base.replace(/sync-logs\/?$/, 'sync-log-rows');
+  const started = Date.now();
+  const done = { sent: 0, skipped: 0, failed: 0, unmatched: [] };
+  const fileIdOf = u => { const m = String(u || '').match(/\/d\/([A-Za-z0-9_-]{10,})/); return m ? m[1] : ''; };
+  const jobs = [];
+  (getSnapshot_().schools || []).forEach(s => {
+    if (fileIdOf(s.cmLogUrl)) jobs.push({ kind: 'cm', school: s.name, id: fileIdOf(s.cmLogUrl) });
+    if (fileIdOf(s.collectionLogUrl)) jobs.push({ kind: 'collection', school: s.name, id: fileIdOf(s.collectionLogUrl) });
+  });
+  for (const job of jobs) {
+    if (Date.now() - started > 270000) break;
+    const seenKey = 'LOGROWS_' + job.id;
+    try {
+      const changed = DriveApp.getFileById(job.id).getLastUpdated().getTime();
+      if (String(changed) === props.getProperty(seenKey)) { done.skipped++; continue; }
+      const ss = SpreadsheetApp.openById(job.id);
+      const sheet = job.kind === 'cm' ? (ss.getSheetByName('New Log') || ss.getSheets()[0]) : ss.getSheets()[0];
+      const headerRow = job.kind === 'cm' ? 2 : 1;
+      const width = Math.max(sheet.getLastColumn(), job.kind === 'cm' ? 23 : 14);
+      const last = sheet.getLastRow();
+      const headers = sheet.getRange(headerRow, 1, 1, width).getDisplayValues()[0];
+      const rows = last > headerRow ? sheet.getRange(headerRow + 1, 1, last - headerRow, width).getDisplayValues() : [];
+      const res = UrlFetchApp.fetch(url, {
+        method: 'post', contentType: 'application/json', headers: { 'x-pangia-secret': secret }, muteHttpExceptions: true,
+        payload: JSON.stringify({ kind: job.kind, school: job.school, fileId: job.id, headers: headers, rows: rows, firstRow: headerRow + 1 })
+      });
+      const out = JSON.parse(res.getContentText() || '{}');
+      if (res.getResponseCode() !== 200 || out.error) throw new Error(res.getResponseCode() + ' ' + (out.error || ''));
+      if (out.unmatched) done.unmatched.push(out.unmatched);
+      props.setProperty(seenKey, String(changed));
+      done.sent++;
+    } catch (e) {
+      done.failed++;
+      console.warn('Log rows for ' + job.school + ' (' + job.kind + ') failed: ' + e);
+    }
+  }
+  const msg = 'Log rows: ' + done.sent + ' sent, ' + done.skipped + ' unchanged, ' + done.failed + ' failed' +
+    (done.unmatched.length ? ', not in Pangia: ' + done.unmatched.join(', ') : '') + ', ' + jobs.length + ' logs in all.';
+  console.log(msg);
+  return msg;
+}
+
+/** Run once by hand: starts the 15-minute timer for syncLogRows and runs it the first time. */
+function setupLogRowsSync() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncLogRows').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('syncLogRows').timeBased().everyMinutes(15).create();
+  console.log(syncLogRows());
+}
+
 /* ------------------------------------------------------------------ */
 /* Home dashboard: daily trend stats and the to-do strip               */
 /* ------------------------------------------------------------------ */
