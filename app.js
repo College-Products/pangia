@@ -1670,11 +1670,29 @@
     setTimeout(function () { card.classList.remove('flash'); }, 1600);
   }
 
-  // "Your programs": what a school has with us, and what else we offer. Portal: "I'm interested". Managers: Auto, On or Off.
+  // "Learn more" text for each program, from collegeproducts.com/partner-with-us. Overview, then how it works.
+  var PROGRAM_INFO = {
+    rental32: { about: 'Students and families rent a MicroChill 3.2 combo (fridge, freezer and microwave in one) online. It costs your university nothing, and your school earns a share of every rental.',
+      steps: ['A 15 minute intro call about your halls', 'We build your school\'s ordering page and ready-made student and family materials', 'Students order online', 'We deliver and set up before move-in, service units during the year and pick them up at year end'] },
+    lease32: { about: 'Your university leases MicroChill 3.2 combos for university-owned rooms, so you never buy them. Yearly costs are predictable and can be part of the housing rate.',
+      steps: ['An intro call about your halls, room counts and budget cycle', 'A proposal with equipment, lease terms and a delivery plan', 'We install before move-in', 'We service units during the term and handle pickup, storage or swap-out on your schedule'] },
+    fridge: { about: 'Students and families rent a MicroChill refrigerator online. Delivered, serviced and picked up by us, at no cost to your university.',
+      steps: ['A 15 minute intro call', 'We set up your ordering page and student materials', 'Students order online', 'We deliver before move-in and pick up at year end'] },
+    loft: { about: 'Students rent loft kits that our crews install in their rooms before move-in. More floor space for students, and no lofting work for your facilities team.',
+      steps: ['A 15 minute intro call about your beds and halls', 'We set up your ordering page and student materials', 'Students order online', 'Our crews install before move-in and remove the kits at year end'] },
+    beds: { about: 'Bed frames for student rooms, delivered and set up by our crews. Ask us how this can work for your halls.',
+      steps: ['A 15 minute intro call about your halls and room counts', 'A proposal that fits your schedule', 'Delivery and setup before students arrive'] },
+    safes: { about: 'Students rent a room safe for laptops, IDs and valuables. Ordered online, delivered and picked up by us, at no cost to your university.',
+      steps: ['A 15 minute intro call', 'We add safes to your ordering page and student materials', 'Students order online', 'We deliver before move-in and pick up at year end'] },
+    moving: { about: 'We remove room furniture (beds, desks, dressers and wardrobes), store it off-site and bring it back room by room. Every item is logged from removal to return.',
+      steps: ['A walkthrough of your building, room counts and dates', 'A move plan with a schedule and quote', 'Removal and storage while work is done', 'Return and setup before students move in'] }
+  };
+
+  // "Your programs": what a school has with us, and what else we offer. Portal: "Learn more" and "I'm interested". Managers: Auto, On or Off.
   function programsCard(list, schoolId, manage) {
     if (!list || !list.length) return '';
     var row = function (x) {
-      var right;
+      var right, info = !manage && !x.active && PROGRAM_INFO[x.program];
       if (manage) {
         var v = x.set === true ? 'on' : x.set === false ? 'off' : 'auto';
         right = '<select class="input" style="width:auto;padding:4px 8px;font-size:12px" data-program="' + esc(x.program) + '" data-school-id="' + esc(schoolId) + '" aria-label="' + esc(x.name) + '">' +
@@ -1685,12 +1703,17 @@
       } else if (x.active) {
         right = '<span class="badge sm b-good">Active</span>';
       } else {
-        right = '<span class="badge sm b-mute">Not active</span>' + (x.interested
-          ? '<span class="small muted">We\'ll be in touch</span>'
-          : '<button type="button" class="btn sm" style="padding:3px 10px;font-size:12px" data-action="program-interest" data-program="' + esc(x.program) + '" data-school-id="' + esc(schoolId) + '">I\'m interested</button>');
+        right = (info ? '<button type="button" class="prog-more" data-action="program-more" aria-expanded="false" aria-controls="pm-' + esc(x.program) + '">Learn more</button>' : '') +
+          (x.interested ? '<span class="small muted">We\'ll be in touch</span>'
+            : '<button type="button" class="btn sm" style="padding:3px 10px;font-size:12px" data-action="program-interest" data-program="' + esc(x.program) + '" data-school-id="' + esc(schoolId) + '">I\'m interested</button>');
       }
-      return '<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:10px;padding:8px 0;border-top:1px solid var(--line)' + (x.active || manage ? '' : ';opacity:.75') + '">' +
-        '<span style="flex:1;min-width:0' + (x.active ? ';font-weight:600' : '') + '">' + esc(x.name) + '</span><span class="row" style="gap:8px;flex-wrap:nowrap;flex-shrink:0">' + right + '</span></div>';
+      return '<div style="border-top:1px solid var(--line)">' +
+        '<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:10px;padding:8px 0' + (x.active || manage ? '' : ';opacity:.85') + '">' +
+        '<span style="flex:1;min-width:0' + (x.active ? ';font-weight:600' : '') + '">' + esc(x.name) + '</span><span class="row" style="gap:8px;flex-wrap:nowrap;flex-shrink:0">' + right + '</span></div>' +
+        (info ? '<div class="prog-info" id="pm-' + esc(x.program) + '"><div><div class="prog-bubble"><p>' + esc(info.about) + '</p><b class="small">How it works</b><ol>' +
+          info.steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +
+          (x.interested ? '' : '<p class="small muted" style="margin:0">Click <b>I\'m interested</b> and our team will reach out to set up a short call.</p>') + '</div></div></div>' : '') +
+        '</div>';
     };
     var mine = list.filter(function (x) { return x.active; }), rest = list.filter(function (x) { return !x.active; });
     return '<section class="card" id="programs-card" aria-labelledby="pt-prog"><div class="card-head"><h2 id="pt-prog">' + (manage ? 'Programs' : 'Your programs') + '</h2><span class="hint">' +
@@ -1769,7 +1792,7 @@
     state.portal = p;
     // Main column: charts, season, stock, programs. Sidebar: people and the marketing kit.
     return portalDashboard(p) + stock + '</div><div class="portal-pair">' + season + programsCard(p.programs, p.schoolId, false) + '</div>' + invoices +
-      '</div><div class="stack portal-side">' + campusCard(p.campusManagers) + kit + collegeCard(p.collegeContacts) + '</div></div>' + rentalsCard(p) + portalLogCards(p.logs);
+      '</div><div class="stack portal-side">' + kit + collegeCard(p.collegeContacts) + '</div></div>' + rentalsCard(p) + portalLogCards(p.logs);
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
@@ -4439,6 +4462,13 @@
       return;
     }
     if (name === 'add-contact') return openContactModal(null, (el && el.getAttribute('data-school')) || currentSchoolName() || state.contactSchool);
+    if (name === 'program-more' && el) {
+      var pm = document.getElementById(el.getAttribute('aria-controls'));
+      var open = el.getAttribute('aria-expanded') !== 'true';
+      el.setAttribute('aria-expanded', String(open)); el.textContent = open ? 'Show less' : 'Learn more';
+      if (pm) pm.classList.toggle('open', open);
+      return;
+    }
     if (name === 'portal-jump' && el) return portalJump(el.getAttribute('data-target'));
     if (name === 'program-interest' && el) {
       el.disabled = true;

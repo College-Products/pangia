@@ -618,3 +618,14 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
 .portal-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
 .portal-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; align-items: stretch; }
 @media (max-width: 1100px) { .portal-cols { grid-template-columns: 1fr; } }
+/* Programs: "Learn more" bubble that opens smoothly under the program. */
+.prog-more { background: none; border: 0; padding: 3px 4px; font: inherit; font-size: 12px; font-weight: 600; color: var(--brand); cursor: pointer; }
+.prog-more:hover { text-decoration: underline; }
+.prog-info { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .32s ease; }
+.prog-info > div { overflow: hidden; }
+.prog-info.open { grid-template-rows: 1fr; }
+.prog-bubble { position: relative; margin: 4px 0 12px; padding: 14px 16px; border-radius: 14px; background: var(--surface2); border: 1px solid var(--border); font-size: 13px; display: flex; flex-direction: column; gap: 8px; opacity: 0; transform: translateY(-4px); transition: opacity .25s ease, transform .25s ease; }
+.prog-info.open .prog-bubble { opacity: 1; transform: none; }
+.prog-bubble p { margin: 0; }
+.prog-bubble ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+@media (prefers-reduced-motion: reduce) { .prog-info, .prog-bubble { transition: none; } }
