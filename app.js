@@ -1702,8 +1702,7 @@
         right = '<select class="input" style="width:auto;padding:4px 8px;font-size:12px" data-program="' + esc(x.program) + '" data-school-id="' + esc(schoolId) + '" aria-label="' + esc(x.name) + '">' +
           '<option value="auto"' + (v === 'auto' ? ' selected' : '') + '>Auto (' + (x.auto ? 'active' : 'not active') + ')</option>' +
           '<option value="on"' + (v === 'on' ? ' selected' : '') + '>Active</option>' +
-          '<option value="off"' + (v === 'off' ? ' selected' : '') + '>Not active</option></select>' +
-          (x.interested ? '<span class="badge sm b-info">Interested ' + esc(fmtDate(String(x.interestedAt || '').slice(0, 10))) + '</span>' : '');
+          '<option value="off"' + (v === 'off' ? ' selected' : '') + '>Not active</option></select>';
       } else if (x.active) {
         right = '<span class="badge sm b-good">Active</span>';
       } else {
@@ -1713,7 +1712,9 @@
       }
       return '<div style="border-top:1px solid var(--line)">' +
         '<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:10px;padding:8px 0' + (x.active || manage ? '' : ';opacity:.85') + '">' +
-        '<span style="flex:1;min-width:0' + (x.active ? ';font-weight:600' : '') + '">' + esc(x.name) + '</span><span class="row" style="gap:8px;flex-wrap:nowrap;flex-shrink:0">' + right + '</span></div>' +
+        '<span style="flex:1;min-width:0' + (x.active ? ';font-weight:600' : '') + '">' + esc(x.name) +
+        (manage && x.interested ? '<div style="margin-top:4px"><span class="badge sm b-info">Interested ' + esc(fmtDate(String(x.interestedAt || '').slice(0, 10))) + '</span></div>' : '') +
+        '</span><span class="row" style="gap:8px;flex-wrap:nowrap;flex-shrink:0">' + right + '</span></div>' +
         (info ? '<div class="prog-info" id="pm-' + esc(x.program) + '"><div><div class="prog-bubble"><p>' + esc(info.about) + '</p><b class="small">How it works</b><ol>' +
           info.steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +
           (x.interested ? '' : '<p class="small muted" style="margin:0">Click <b>I\'m interested</b> and our team will reach out to set up a short call.</p>') + '</div></div></div>' : '') +
