@@ -1787,7 +1787,10 @@
 
   // College Products people a Manager marks on Users and Roles. Same list for every school.
   function collegeCard(list) {
+    // Whoever has "Systems" in their title is who schools contact when something isn't working.
+    var sys = (list || []).filter(function (c) { return /systems/i.test(c.title || '') && c.email; })[0];
     return '<section class="card" aria-labelledby="pt-cp"><div class="card-head"><h2 id="pt-cp">College Products contacts</h2><span class="hint">Reach out any time</span></div>' +
+      (sys ? '<p class="small" style="margin:0 0 14px">Something not working in Pangia or the apps? <a href="mailto:' + esc(sys.email) + '">Email ' + esc(String(sys.name).split(' ')[0]) + '</a>.</p>' : '') +
       ((list || []).length ? '<div style="display:flex;flex-direction:column;gap:14px">' + list.map(function (c) {
         var tel = String(c.phone || '').replace(/[^0-9+]/g, '');
         return '<div style="display:flex;flex-direction:column;gap:6px"><div><b>' + esc(c.name) + '</b>' + (c.title ? '<div class="small muted">' + esc(c.title) + '</div>' : '') + '</div>' +
