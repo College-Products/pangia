@@ -1934,6 +1934,7 @@
       ['Notes', function (r) { return r.notes ? '<span class="small">' + esc(r.notes) + '</span>' : ''; }]
     ],
     portalCm: [
+      ['Student', function (r) { return '<b>' + esc(r.student || 'Not set') + '</b>' + (r.phone ? '<div class="small muted">' + esc(r.phone) + '</div>' : ''); }],
       ['Hall and room', hallRoom],
       ['Task', function (r) { return esc(r.action) + (r.upgrades ? '<div class="small muted">' + esc(r.upgrades) + '</div>' : ''); }],
       ['Added', function (r) { return '<span class="small">' + esc(r.added ? fmtYmd(r.added) : '') + '</span>'; }],
@@ -1941,6 +1942,7 @@
       ['Completed', function (r) { return '<span class="small">' + esc(r.completed ? fmtYmd(r.completed) : '') + '</span>'; }]
     ],
     portalCollection: [
+      ['Student', function (r) { return '<b>' + esc(r.student || 'Not set') + '</b>' + (r.phone ? '<div class="small muted">' + esc(r.phone) + '</div>' : ''); }],
       ['Hall and room', hallRoom],
       ['Product', function (r) { return esc(r.product) + (r.upgrades ? '<div class="small muted">' + esc(r.upgrades) + '</div>' : ''); }],
       ['Run', function (r) { return esc(r.run); }],
