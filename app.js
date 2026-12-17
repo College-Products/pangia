@@ -1792,7 +1792,7 @@
       }
     }
     state.portal = p;
-    return portalDashboard(p) + '<div class="grid masonry">' + season + stock + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + programsCard(p.programs, p.schoolId, false) + invoices + kit + '</div>' + rentalsCard(p) + portalLogCards(p.logs);
+    return portalDashboard(p) + season + stock + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + programsCard(p.programs, p.schoolId, false) + invoices + kit + '</div>' + rentalsCard(p) + portalLogCards(p.logs);
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
@@ -1833,7 +1833,7 @@
         '</div><span class="small muted">' + m + '</span></div>';
     }).join('');
     var thisTotal = a.reduce(function (s, v) { return s + (v || 0); }, 0), lastTotal = b.reduce(function (s, v) { return s + (v || 0); }, 0);
-    var trend = '<section class="card" aria-labelledby="pt-trend"><div class="card-head"><h2 id="pt-trend">Rentals over time</h2><span class="hint">Orders per month, March to February</span></div>' +
+    var trend = '<section class="card wide" aria-labelledby="pt-trend"><div class="card-head"><h2 id="pt-trend">Rentals over time</h2><span class="hint">Orders per month, March to February</span></div>' +
       '<div role="img" aria-label="' + esc('Rentals this season: ' + fmtNum(thisTotal) + '. Last season: ' + fmtNum(lastTotal) + '.') + '" style="display:flex;gap:4px">' + bars + '</div>' +
       '<div class="row" style="gap:16px"><span class="small"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--brand, #0b5394);margin-right:6px"></i>This season: <b>' + fmtNum(thisTotal) + '</b></span>' +
       '<span class="small"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--border-strong, rgba(127,127,127,.35));margin-right:6px"></i>Last season: <b>' + fmtNum(lastTotal) + '</b></span></div></section>';
@@ -1847,7 +1847,8 @@
           '<div class="sprog"><i style="width:' + Math.round(x.ordered / pmax * 100) + '%"></i></div><span class="small" style="text-align:right">' + fmtNum(x.ordered) + '</span></div>';
       }).join('') + '</div>' : '<div class="empty">No rentals ordered yet this year.</div>') + '</section>';
 
-    return kpis + '<div class="grid" style="margin-bottom:20px">' + trend + byProduct + '</div>';
+    // The charts open the portal grid. portalCards adds the other cards and closes it, so they all pack together.
+    return kpis + '<div class="grid masonry portal-grid">' + trend + byProduct;
   }
 
   // The school's Campus Managers, with contact details.
