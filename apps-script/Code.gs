@@ -563,9 +563,12 @@ function logsEndpoint_(name) {
 
 function logFileId_(u) { const m = String(u || '').match(/\/d\/([A-Za-z0-9_-]{10,})/); return m ? m[1] : ''; }
 
+// "Unknown School" logs hold orders placed through stray links with no school picked. We ignore them.
+function ignoredLogSchool_(name) { return normalize_(name) === 'unknownschool'; }
+
 function logJobs_() {
   const jobs = [];
-  (getSnapshot_().schools || []).forEach(s => {
+  (getSnapshot_().schools || []).filter(s => !ignoredLogSchool_(s.name)).forEach(s => {
     if (logFileId_(s.cmLogUrl)) jobs.push({ kind: 'cm', school: s.name, id: logFileId_(s.cmLogUrl) });
     if (logFileId_(s.collectionLogUrl)) jobs.push({ kind: 'collection', school: s.name, id: logFileId_(s.collectionLogUrl) });
   });
@@ -799,7 +802,7 @@ function syncLogAccess(previewOnly) {
     (out.schools || []).forEach(s => (s.keys || []).concat([normalize_(s.name)]).forEach(k => { if (k) byKey[k] = s; }));
     const managed = {};
     (out.managed || []).forEach(e => { managed[String(e).toLowerCase()] = true; });
-    const snap = (getSnapshot_().schools || []);
+    const snap = (getSnapshot_().schools || []).filter(s => !ignoredLogSchool_(s.name));
 
     // Skip the Drive work when nothing changed, but check every file at least every 6 hours (catches changes made by hand).
     const props = PropertiesService.getScriptProperties();
