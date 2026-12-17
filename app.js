@@ -1653,35 +1653,10 @@
     PangiaDB.portalData(s.name).then(function (p) {
       p.openTasks = s.openTasks;
       var b = $('#portal-body');
-      if (b) { b.innerHTML = portalCards(p); fitMasonry(b); }
+      if (b) b.innerHTML = portalCards(p);
     }, function (err) {
       var b = $('#portal-body');
       if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
-    });
-  }
-
-  // Packs cards in a ".grid.masonry" so shorter cards fill the gaps under others. Each card spans rows of 4px.
-  var masonryObs = null;
-  function fitMasonry(root) {
-    var grids = (root || document).querySelectorAll('.grid.masonry');
-    var fit = function (g) {
-      Array.prototype.forEach.call(g.children, function (c) {
-        c.style.gridRowEnd = '';
-        var h = c.getBoundingClientRect().height;
-        c.style.gridRowEnd = 'span ' + Math.max(1, Math.ceil((h + 20) / 4));
-      });
-    };
-    Array.prototype.forEach.call(grids, function (g) {
-      fit(g);
-      if (window.ResizeObserver) {
-        if (masonryObs) masonryObs.disconnect();
-        var busy = false;
-        masonryObs = new ResizeObserver(function () {
-          if (busy) return; busy = true;
-          requestAnimationFrame(function () { fit(g); busy = false; });
-        });
-        Array.prototype.forEach.call(g.children, function (c) { masonryObs.observe(c); });
-      }
     });
   }
 
@@ -1714,8 +1689,8 @@
           ? '<span class="small muted">We\'ll be in touch</span>'
           : '<button type="button" class="btn sm" style="padding:3px 10px;font-size:12px" data-action="program-interest" data-program="' + esc(x.program) + '" data-school-id="' + esc(schoolId) + '">I\'m interested</button>');
       }
-      return '<div class="row" style="justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)' + (x.active || manage ? '' : ';opacity:.75') + '">' +
-        '<span' + (x.active ? ' style="font-weight:600"' : '') + '>' + esc(x.name) + '</span><span class="row" style="gap:8px">' + right + '</span></div>';
+      return '<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:10px;padding:8px 0;border-top:1px solid var(--line)' + (x.active || manage ? '' : ';opacity:.75') + '">' +
+        '<span style="flex:1;min-width:0' + (x.active ? ';font-weight:600' : '') + '">' + esc(x.name) + '</span><span class="row" style="gap:8px;flex-wrap:nowrap;flex-shrink:0">' + right + '</span></div>';
     };
     var mine = list.filter(function (x) { return x.active; }), rest = list.filter(function (x) { return !x.active; });
     return '<section class="card" id="programs-card" aria-labelledby="pt-prog"><div class="card-head"><h2 id="pt-prog">' + (manage ? 'Programs' : 'Your programs') + '</h2><span class="hint">' +
@@ -1792,7 +1767,9 @@
       }
     }
     state.portal = p;
-    return portalDashboard(p) + season + stock + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + programsCard(p.programs, p.schoolId, false) + invoices + kit + '</div>' + rentalsCard(p) + portalLogCards(p.logs);
+    // Main column: charts, season, stock, programs. Sidebar: people and the marketing kit.
+    return portalDashboard(p) + stock + '</div><div class="portal-pair">' + season + programsCard(p.programs, p.schoolId, false) + '</div>' + invoices +
+      '</div><div class="stack portal-side">' + campusCard(p.campusManagers) + kit + collegeCard(p.collegeContacts) + '</div></div>' + rentalsCard(p) + portalLogCards(p.logs);
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
@@ -1833,7 +1810,7 @@
         '</div><span class="small muted">' + m + '</span></div>';
     }).join('');
     var thisTotal = a.reduce(function (s, v) { return s + (v || 0); }, 0), lastTotal = b.reduce(function (s, v) { return s + (v || 0); }, 0);
-    var trend = '<section class="card wide" aria-labelledby="pt-trend"><div class="card-head"><h2 id="pt-trend">Rentals over time</h2><span class="hint">Orders per month, March to February</span></div>' +
+    var trend = '<section class="card" aria-labelledby="pt-trend"><div class="card-head"><h2 id="pt-trend">Rentals over time</h2><span class="hint">Orders per month, March to February</span></div>' +
       '<div role="img" aria-label="' + esc('Rentals this season: ' + fmtNum(thisTotal) + '. Last season: ' + fmtNum(lastTotal) + '.') + '" style="display:flex;gap:4px">' + bars + '</div>' +
       '<div class="row" style="gap:16px"><span class="small"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--brand, #0b5394);margin-right:6px"></i>This season: <b>' + fmtNum(thisTotal) + '</b></span>' +
       '<span class="small"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--border-strong, rgba(127,127,127,.35));margin-right:6px"></i>Last season: <b>' + fmtNum(lastTotal) + '</b></span></div></section>';
@@ -1848,7 +1825,7 @@
       }).join('') + '</div>' : '<div class="empty">No rentals ordered yet this year.</div>') + '</section>';
 
     // The charts open the portal grid. portalCards adds the other cards and closes it, so they all pack together.
-    return kpis + '<div class="grid masonry portal-grid">' + trend + byProduct;
+    return kpis + '<div class="portal-cols"><div class="stack portal-main">' + trend + '<div class="portal-pair">' + byProduct;
   }
 
   // The school's Campus Managers, with contact details.
@@ -4467,7 +4444,6 @@
       el.disabled = true;
       PangiaDB.programInterest(el.getAttribute('data-school-id'), el.getAttribute('data-program')).then(function (list) {
         redrawPrograms(list, el.getAttribute('data-school-id'), false);
-        fitMasonry();
         toast('Thanks. Our team will reach out to set up a time.');
         loadThreadInto(state.data.schools[0].name, 'school');
       }, function (err) { el.disabled = false; toast(err.message || 'That did not go through. Please try again.', true); });

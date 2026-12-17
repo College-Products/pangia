@@ -609,14 +609,12 @@ tr.grpstart td { border-top: 1px solid var(--border-strong, var(--border)); }
 .obitem.done .t > span:first-child { color: var(--muted); }
 .ob-ok { color: #3F8F2E; font-weight: 600; }
 
-/* School portal: cards pack into the gaps (row spans set by fitMasonry in app.js). */
-.grid.masonry { grid-auto-rows: 4px; row-gap: 0; grid-auto-flow: row dense; }
-.grid.masonry > * { margin-bottom: 20px; }
 /* Portal numbers that jump to their section. */
 button.kpi { font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%; }
 button.kpi:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 button.kpi .go { font-size: 12px; color: var(--muted); }
 .card.flash { box-shadow: 0 0 0 2px var(--brand); transition: box-shadow .3s ease; }
-.grid.portal-grid { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); }
-.grid.portal-grid > .wide { grid-column: span 2; }
-@media (max-width: 860px) { .grid.portal-grid > .wide { grid-column: auto; } }
+/* School portal: main column and sidebar. Cards in a pair share a row and match heights. */
+.portal-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+.portal-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; align-items: stretch; }
+@media (max-width: 1100px) { .portal-cols { grid-template-columns: 1fr; } }
