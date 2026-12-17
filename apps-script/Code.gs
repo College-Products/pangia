@@ -774,6 +774,95 @@ function setupLogRowsSync() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Log sharing: Pangia decides who can edit each school's log Sheets   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Gives each school's active Campus Managers (from Pangia, Users and Roles) edit access to that school's
+ * CM Log, Collection Log and Delivery Log, and takes it away from Campus Managers who are no longer on that school.
+ * Only people who are Campus Managers in Pangia are ever removed. The owner, our team and anyone shared by hand stay.
+ * Sharing is silent: DriveApp sends no email. Pass true to only count what would change.
+ */
+function syncLogAccess(previewOnly) {
+  const ep = logsEndpoint_('log-edits');
+  if (!ep) return 'Not set up yet: add SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET in Script Properties.';
+  const dry = previewOnly === true;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return 'Another log job is running. This run was skipped.';
+  try {
+    const res = UrlFetchApp.fetch(ep.url, { method: 'post', contentType: 'application/json', headers: { 'x-pangia-secret': ep.secret },
+      muteHttpExceptions: true, payload: JSON.stringify({ action: 'access' }) });
+    const out = JSON.parse(res.getContentText() || '{}');
+    if (res.getResponseCode() !== 200 || out.error) throw new Error('log-edits replied ' + res.getResponseCode() + ' ' + (out.error || ''));
+
+    const byKey = {};
+    (out.schools || []).forEach(s => (s.keys || []).concat([normalize_(s.name)]).forEach(k => { if (k) byKey[k] = s; }));
+    const managed = {};
+    (out.managed || []).forEach(e => { managed[String(e).toLowerCase()] = true; });
+    const snap = (getSnapshot_().schools || []);
+
+    // Skip the Drive work when nothing changed, but check every file at least every 6 hours (catches changes made by hand).
+    const props = PropertiesService.getScriptProperties();
+    const plan = snap.map(s => {
+      const a = byKey[normalize_(s.name)];
+      return [s.name, a ? a.emails : null, logFileId_(s.cmLogUrl), logFileId_(s.collectionLogUrl), logFileId_(s.deliveryLogUrl)];
+    });
+    const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([plan, out.managed])));
+    const lastAt = Number(props.getProperty('LOGACCESS_AT') || 0);
+    if (!dry && hash === props.getProperty('LOGACCESS_HASH') && Date.now() - lastAt < 6 * 3600 * 1000) return 'Log sharing: no changes.';
+
+    const mask = e => String(e).replace(/^(.).*?@/, '$1***@');
+    const started = Date.now();
+    const done = { files: 0, added: 0, removed: 0, failed: 0, cantAdd: [], unmatched: [], stoppedEarly: false };
+    for (const p of plan) {
+      if (Date.now() - started > 270000) { done.stoppedEarly = true; break; }
+      const want = p[1];
+      const ids = p.slice(2).filter((id, i, all) => id && all.indexOf(id) === i);
+      if (!ids.length) continue;
+      if (!want) { done.unmatched.push(p[0]); continue; }
+      for (const id of ids) {
+        try {
+          const f = DriveApp.getFileById(id);
+          const owner = f.getOwner() ? String(f.getOwner().getEmail()).toLowerCase() : '';
+          const have = f.getEditors().map(u => String(u.getEmail()).toLowerCase());
+          done.files++;
+          want.filter(e => e !== owner && have.indexOf(e) === -1).forEach(e => {
+            try { if (!dry) f.addEditor(e); done.added++; console.log('Add ' + mask(e) + ' to ' + f.getName()); }
+            catch (err) { done.cantAdd.push(mask(e)); console.warn('Could not add ' + mask(e) + ' to ' + f.getName() + ': ' + err); }
+          });
+          have.filter(e => managed[e] && want.indexOf(e) === -1 && e !== owner).forEach(e => {
+            if (!dry) f.removeEditor(e);
+            done.removed++; console.log('Remove ' + mask(e) + ' from ' + f.getName());
+          });
+        } catch (err) {
+          done.failed++;
+          console.warn('Log sharing for ' + p[0] + ' failed on file ' + id + ': ' + err);
+        }
+      }
+    }
+    if (!dry && !done.stoppedEarly && !done.failed) { props.setProperty('LOGACCESS_HASH', hash); props.setProperty('LOGACCESS_AT', String(Date.now())); }
+    return (dry ? 'Preview only, nothing changed. ' : '') + 'Log sharing: ' + done.files + ' files checked, ' +
+      done.added + (dry ? ' would be added, ' : ' added, ') + done.removed + (dry ? ' would be removed' : ' removed') +
+      (done.failed ? ', ' + done.failed + ' files failed' : '') +
+      (done.cantAdd.length ? '. Could not add (no Google account?): ' + done.cantAdd.filter((x, i, a) => a.indexOf(x) === i).join(', ') : '') +
+      (done.unmatched.length ? '. Schools not found in Pangia: ' + done.unmatched.join(', ') : '') +
+      (done.stoppedEarly ? '. Stopped at the time limit; the next run carries on.' : '') + '.';
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Run this first: shows what syncLogAccess would change, without changing anything. */
+function previewLogAccess() { console.log(syncLogAccess(true)); }
+
+/** Run once to turn on log sharing every 15 minutes. */
+function setupLogAccess() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncLogAccess').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('syncLogAccess').timeBased().everyMinutes(15).create();
+  console.log(syncLogAccess());
+}
+
+/* ------------------------------------------------------------------ */
 /* Home dashboard: daily trend stats and the to-do strip               */
 /* ------------------------------------------------------------------ */
 

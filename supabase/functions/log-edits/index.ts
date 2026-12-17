@@ -3,6 +3,7 @@
 //
 // Body: { action: "pending" }                                  returns { ok, edits: [...] }
 //       { action: "results", results: [{ id, status, message }] }  status: applied | conflict | failed
+//       { action: "access" }  returns { ok, schools: [{ name, keys, emails }], managed: [...] } for syncLogAccess (Sheet sharing)
 //
 // Secrets (set with `supabase secrets set`, never in this repo):
 //   LOGS_SYNC_SECRET   the same secret sync-logs and sync-log-rows use, saved in Apps Script's Script Properties
@@ -35,6 +36,12 @@ Deno.serve(async (req) => {
     const { data, error } = await db.rpc("pending_log_edits");
     if (error) return json({ error: "Could not read pending edits" }, 500);
     return json({ ok: true, edits: data ?? [] });
+  }
+
+  if (body.action === "access") {
+    const { data, error } = await db.rpc("log_access_list");
+    if (error) return json({ error: "Could not read the access list" }, 500);
+    return json({ ok: true, ...(data ?? { schools: [], managed: [] }) });
   }
 
   if (body.action === "results") {
