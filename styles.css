@@ -608,3 +608,12 @@ tr.grpstart td { border-top: 1px solid var(--border-strong, var(--border)); }
 .obitem .chip { align-self: flex-start; }
 .obitem.done .t > span:first-child { color: var(--muted); }
 .ob-ok { color: #3F8F2E; font-weight: 600; }
+
+/* School portal: cards pack into the gaps (row spans set by fitMasonry in app.js). */
+.grid.masonry { grid-auto-rows: 4px; row-gap: 0; grid-auto-flow: row dense; }
+.grid.masonry > * { margin-bottom: 20px; }
+/* Portal numbers that jump to their section. */
+button.kpi { font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%; }
+button.kpi:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+button.kpi .go { font-size: 12px; color: var(--muted); }
+.card.flash { box-shadow: 0 0 0 2px var(--brand); transition: box-shadow .3s ease; }

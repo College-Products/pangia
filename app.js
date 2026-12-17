@@ -1653,11 +1653,46 @@
     PangiaDB.portalData(s.name).then(function (p) {
       p.openTasks = s.openTasks;
       var b = $('#portal-body');
-      if (b) b.innerHTML = portalCards(p);
+      if (b) { b.innerHTML = portalCards(p); fitMasonry(b); }
     }, function (err) {
       var b = $('#portal-body');
       if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
     });
+  }
+
+  // Packs cards in a ".grid.masonry" so shorter cards fill the gaps under others. Each card spans rows of 4px.
+  var masonryObs = null;
+  function fitMasonry(root) {
+    var grids = (root || document).querySelectorAll('.grid.masonry');
+    var fit = function (g) {
+      Array.prototype.forEach.call(g.children, function (c) {
+        c.style.gridRowEnd = '';
+        var h = c.getBoundingClientRect().height;
+        c.style.gridRowEnd = 'span ' + Math.max(1, Math.ceil((h + 20) / 4));
+      });
+    };
+    Array.prototype.forEach.call(grids, function (g) {
+      fit(g);
+      if (window.ResizeObserver) {
+        if (masonryObs) masonryObs.disconnect();
+        var busy = false;
+        masonryObs = new ResizeObserver(function () {
+          if (busy) return; busy = true;
+          requestAnimationFrame(function () { fit(g); busy = false; });
+        });
+        Array.prototype.forEach.call(g.children, function (c) { masonryObs.observe(c); });
+      }
+    });
+  }
+
+  // Scrolls to the card that holds the given heading id, and highlights it for a moment.
+  function portalJump(target) {
+    var h = document.getElementById(target);
+    var card = h && (h.closest('.card') || h);
+    if (!card) return;
+    card.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    card.classList.add('flash');
+    setTimeout(function () { card.classList.remove('flash'); }, 1600);
   }
 
   // "Your programs": what a school has with us, and what else we offer. Portal: "I'm interested". Managers: Auto, On or Off.
@@ -1757,7 +1792,7 @@
       }
     }
     state.portal = p;
-    return portalDashboard(p) + '<div class="grid">' + season + stock + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + programsCard(p.programs, p.schoolId, false) + invoices + kit + '</div>' + rentalsCard(p) + portalLogCards(p.logs);
+    return portalDashboard(p) + '<div class="grid masonry">' + season + stock + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + programsCard(p.programs, p.schoolId, false) + invoices + kit + '</div>' + rentalsCard(p) + portalLogCards(p.logs);
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
@@ -1771,16 +1806,18 @@
     var del = se.delivery, spr = se.spring;
     var next = [[del && del.due, 'move-in'], [spr && spr.due, 'move-out']].filter(function (d) { return d[0] && d[0] >= today; }).sort(function (a, b) { return a[0].localeCompare(b[0]); })[0];
     var days = next ? Math.round((new Date(next[0] + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
-    var kpi = function (label, value, note) {
-      return '<div class="kpi"><span class="label">' + esc(label) + '</span><span class="value">' + esc(value) + '</span>' + (note ? '<span class="small muted">' + esc(note) + '</span>' : '') + '</div>';
+    // Each number jumps to the card with its details (target is that card's heading id).
+    var kpi = function (label, value, note, target) {
+      var inner = '<span class="label">' + esc(label) + '</span><span class="value">' + esc(value) + '</span>' + (note ? '<span class="small muted">' + esc(note) + '</span>' : '');
+      return target ? '<button type="button" class="kpi" data-action="portal-jump" data-target="' + target + '" aria-label="' + esc(label + ': ' + value + '. Show details') + '">' + inner + '</button>' : '<div class="kpi">' + inner + '</div>';
     };
     var kpis = '<div class="kpis" style="margin-bottom:20px">' +
-      kpi('Active rentals', fmtNum(p.rentals.length), fmtNum(units) + ' units') +
-      kpi('Open CM tasks', p.openTasks == null ? 'None' : fmtNum(p.openTasks), p.openTasks == null ? 'No CM Log linked yet' : p.openTasks ? 'Pending on your CM Log' : 'All caught up') +
+      kpi('Active rentals', fmtNum(p.rentals.length), fmtNum(units) + ' units', 'pt-rent') +
+      kpi('Open CM tasks', p.openTasks == null ? 'None' : fmtNum(p.openTasks), p.openTasks == null ? 'No CM Log linked yet' : p.openTasks ? 'Pending on your CM Log' : 'All caught up', p.logs && (p.logs.cm || []).length ? 'pl-cm-h' : '') +
       (p.logs && (p.logs.collection || []).length
-        ? kpi('Open pickups', fmtNum(p.logs.collection.filter(function (r) { return LOG_OPEN.test(r.status || ''); }).length), 'of ' + fmtNum(p.logs.collection.length) + ' on your Collection Log')
-        : kpi('Pickups left', spr && spr.orders ? fmtNum(spr.orders - spr.done) : '0', spr && spr.orders ? 'of ' + fmtNum(spr.orders) + ' spring pickups' : 'None scheduled')) +
-      kpi(next ? 'Days to ' + next[1] : 'Next date', next ? fmtNum(days) : 'Not set', next ? fmtYmd(next[0]) : 'Add move-in and move-out dates below') + '</div>';
+        ? kpi('Open pickups', fmtNum(p.logs.collection.filter(function (r) { return LOG_OPEN.test(r.status || ''); }).length), 'of ' + fmtNum(p.logs.collection.length) + ' on your Collection Log', 'pl-col-h')
+        : kpi('Pickups left', spr && spr.orders ? fmtNum(spr.orders - spr.done) : '0', spr && spr.orders ? 'of ' + fmtNum(spr.orders) + ' spring pickups' : 'None scheduled', 'pt-season')) +
+      kpi(next ? 'Days to ' + next[1] : 'Next date', next ? fmtNum(days) : 'Not set', next ? fmtYmd(next[0]) : 'Add move-in and move-out dates below', next ? 'pt-season' : 'reg-h') + '</div>';
 
     // Rentals per month: this season against last season.
     var mo = p.monthly || {}, a = mo.this || [], b = mo.last || [];
@@ -4424,10 +4461,12 @@
       return;
     }
     if (name === 'add-contact') return openContactModal(null, (el && el.getAttribute('data-school')) || currentSchoolName() || state.contactSchool);
+    if (name === 'portal-jump' && el) return portalJump(el.getAttribute('data-target'));
     if (name === 'program-interest' && el) {
       el.disabled = true;
       PangiaDB.programInterest(el.getAttribute('data-school-id'), el.getAttribute('data-program')).then(function (list) {
         redrawPrograms(list, el.getAttribute('data-school-id'), false);
+        fitMasonry();
         toast('Thanks. Our team will reach out to set up a time.');
         loadThreadInto(state.data.schools[0].name, 'school');
       }, function (err) { el.disabled = false; toast(err.message || 'That did not go through. Please try again.', true); });
