@@ -918,6 +918,7 @@
     } else {
       var s0 = d.schools[0] || {};
       nav = navLink('#/', 'pencil', 'My school', r === 'home') +
+        appNav +
         '<span class="nav-label">Logs</span>' +
         extLink(s0.cmLogUrl, 'cm', 'CM Log') + extLink(s0.deliveryLogUrl, 'delivery', 'Delivery Log') + extLink(s0.collectionLogUrl, 'collection', 'Collection Log');
     }
@@ -1623,7 +1624,10 @@
       '<span class="badge b-good">' + icon('check', 14, 2.4) + 'You can edit this</span></div>' + regForm(s.name, d.registered, true) + '</section>' +
       '<div class="stack" style="flex:1 1 300px">' +
       '<section class="card"><h2>Your logs</h2>' + logTiles(s, false) + '</section>' +
-      ((d.contacts || []).length ? '<section class="card" style="gap:4px"><div class="card-head" style="margin-bottom:6px"><h2>Contacts on file</h2><span class="hint">Who we reach out to</span></div>' + d.contacts.map(function (ct) { return contactPerson(ct, false); }).join('') + '<p class="small muted" style="margin:10px 0 0">Something out of date? Let your College Products manager know.</p></section>' : '') +
+      (canEditContacts() || (d.contacts || []).length ? '<section class="card" style="gap:4px"><div class="card-head" style="margin-bottom:6px"><div style="display:flex;flex-direction:column;gap:4px"><h2>Contacts on file</h2><span class="hint">Who we reach out to</span></div>' +
+        (canEditContacts() ? '<button type="button" class="btn sm" data-action="add-contact" data-school="' + esc(s.name) + '">' + icon('plus', 15, 2) + 'Add contact</button>' : '') + '</div>' +
+        ((d.contacts || []).length ? d.contacts.map(function (ct) { return contactPerson(ct, canEditContacts()); }).join('') : '<div class="empty">No contacts on file yet. Add the people we should reach out to.</div>') +
+        '<p class="small muted" style="margin:10px 0 0">' + (canEditContacts() ? 'Keep this list current. Every change is saved in your history.' : 'Something out of date? Let your College Products manager know.') + '</p></section>' : '') +
       '<section class="card" style="gap:6px"><div class="card-head" style="margin-bottom:8px"><h2>Change history</h2><span class="hint">Every save is kept</span></div><div id="history">' + historyList(d.history) + '</div></section>' +
       '<section class="helpcard"><h2 style="font-size:16px">Need something changed?</h2><p>Contract or product questions go to your College Products manager.</p></section>' +
       '</div></div>';
@@ -1639,6 +1643,7 @@
     if (!s || !box) return;
     loadThreadInto(s.name, 'school');
     PangiaDB.portalData(s.name).then(function (p) {
+      p.openTasks = s.openTasks;
       var b = $('#portal-body');
       if (b) b.innerHTML = portalCards(p);
     }, function (err) {
@@ -1709,7 +1714,7 @@
       }
     }
     state.portal = p;
-    return portalDashboard(p) + '<div class="grid">' + season + stock + contract + campusCard(p.campusManagers) + invoices + kit + '</div>' + rentalsCard(p);
+    return portalDashboard(p) + '<div class="grid">' + season + stock + contract + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + invoices + kit + '</div>' + rentalsCard(p);
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
@@ -1728,7 +1733,7 @@
     };
     var kpis = '<div class="kpis" style="margin-bottom:20px">' +
       kpi('Active rentals', fmtNum(p.rentals.length), fmtNum(units) + ' units') +
-      kpi('Units delivered', del && del.units ? fmtNum(del.unitsDone) : '0', del && del.units ? 'of ' + fmtNum(del.units) + ' this school year' : 'None yet') +
+      kpi('Open CM tasks', p.openTasks == null ? 'None' : fmtNum(p.openTasks), p.openTasks == null ? 'No CM Log linked yet' : p.openTasks ? 'Pending on your CM Log' : 'All caught up') +
       kpi('Pickups left', spr && spr.orders ? fmtNum(spr.orders - spr.done) : '0', spr && spr.orders ? 'of ' + fmtNum(spr.orders) + ' spring pickups' : 'None scheduled') +
       kpi(next ? 'Days to ' + next[1] : 'Next date', next ? fmtNum(days) : 'Not set', next ? fmtYmd(next[0]) : 'Add move-in and move-out dates below') + '</div>';
 
@@ -1772,6 +1777,17 @@
           (c.email ? '<a class="plink" href="mailto:' + esc(c.email) + '">' + icon('mail', 15, 2) + '<span>' + esc(c.email) + '</span></a>' : '') +
           (c.phone ? '<a class="plink" href="tel:' + esc(tel) + '">' + icon('phone', 15, 2) + '<span>' + esc(c.phone) + '</span></a>' : '') + '</div>';
       }).join('') : '<div class="empty">No Campus Manager is assigned yet. Send us a message below and we\'ll connect you.</div>') + '</section>';
+  }
+
+  // College Products people a Manager marks on Users and Roles. Same list for every school.
+  function collegeCard(list) {
+    return '<section class="card" aria-labelledby="pt-cp"><div class="card-head"><h2 id="pt-cp">College Products contacts</h2><span class="hint">Reach out any time</span></div>' +
+      ((list || []).length ? '<div style="display:flex;flex-direction:column;gap:14px">' + list.map(function (c) {
+        var tel = String(c.phone || '').replace(/[^0-9+]/g, '');
+        return '<div style="display:flex;flex-direction:column;gap:6px"><div><b>' + esc(c.name) + '</b>' + (c.title ? '<div class="small muted">' + esc(c.title) + '</div>' : '') + '</div>' +
+          (c.email ? '<a class="plink" href="mailto:' + esc(c.email) + '">' + icon('mail', 15, 2) + '<span>' + esc(c.email) + '</span></a>' : '') +
+          (c.phone ? '<a class="plink" href="tel:' + esc(tel) + '">' + icon('phone', 15, 2) + '<span>' + esc(c.phone) + '</span></a>' : '') + '</div>';
+      }).join('') + '</div>' : '<div class="empty">Send us a message below and the right person will get back to you.</div>') + '</section>';
   }
 
   function rentalRows(list) {
@@ -2157,8 +2173,13 @@
     return route.name === 'school' ? route.school : '';
   }
 
+  // School Admins keep their own school's contacts current (Supabase only). Staff need the contacts.edit cap.
+  function canEditContacts() { return can('contacts.edit') || (useDb() && role() === 'School Admin'); }
+
   function openContactModal(ct, presetSchool) {
-    if (!can('contacts.edit')) return;
+    if (!canEditContacts()) return;
+    var ownSchool = role() === 'School Admin' ? ((state.data.schools[0] || {}).name || '') : '';
+    if (ownSchool) presetSchool = ownSchool;
     closePalette();
     var d = state.data;
     var roles = d.contactRoles || ['Primary', 'Secondary', 'Housing', 'Billing', 'Other'];
@@ -2174,7 +2195,7 @@
       '<form class="form" id="contact-modal-form" data-id="' + esc(ct ? ct.id : '') + '" novalidate>' +
       (ct && ct.review ? '<div class="reviewnote" style="margin:0"><b>Flagged for review:</b> ' + esc(ct.review) + '<label class="checkline"><input type="checkbox" name="reviewed"> Mark as reviewed</label></div>' : '') +
       '<div class="fields">' +
-      '<div class="field full"><label for="m-school">School</label><input id="m-school" name="school" list="m-schools" required autocomplete="off" value="' + esc(school) + '"><datalist id="m-schools">' + Object.keys(names).sort().map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist></div>' +
+      (ownSchool ? '<div class="field full"><label for="m-school">School</label><input id="m-school" name="school" readonly value="' + esc(ownSchool) + '"></div>' : '<div class="field full"><label for="m-school">School</label><input id="m-school" name="school" list="m-schools" required autocomplete="off" value="' + esc(school) + '"><datalist id="m-schools">' + Object.keys(names).sort().map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist></div>') +
       '<div class="field"><label for="m-name">Name</label><input id="m-name" name="name" required maxlength="120" value="' + esc(v.name) + '"></div>' +
       '<div class="field"><label for="m-role">Role</label><select id="m-role" name="role">' + roles.map(function (r) { return '<option' + (r === v.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></div>' +
       '<div class="field full"><label for="m-title">Title or department <span class="muted" style="font-weight:400">(optional)</span></label><input id="m-title" name="title" maxlength="160" value="' + esc(v.title) + '"></div>' +
@@ -2806,6 +2827,8 @@
         ALL_ROLES.map(function (r) { return '<option' + (r === v.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></div>' +
       (p ? '<div class="field"><label for="pm-status">Status</label><select id="pm-status" name="status"' + (p.me ? ' disabled' : '') + '>' +
         ['Active', 'Inactive'].map(function (s) { return '<option' + (s === v.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></div>' : '') +
+      '<div class="field full"><label class="checkline"><input type="checkbox" name="portalContact"' + (v.portalContact ? ' checked' : '') + '> Show on school portals as a College Products contact</label></div>' +
+      '<div class="field full"><label for="pm-ptitle">Title shown to schools <span class="muted" style="font-weight:400">(optional)</span></label><input id="pm-ptitle" name="portalTitle" maxlength="80" value="' + esc(v.portalTitle || '') + '" autocomplete="off" placeholder="For example: Partner Success"></div>' +
       '<div class="field full"><span class="legend-title" style="margin-bottom:4px">Schools</span>' +
       '<input type="search" id="pm-filter" placeholder="Filter schools" autocomplete="off" aria-label="Filter schools" style="margin-bottom:6px">' +
       '<div id="pm-schools" style="max-height:220px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 12px">' +
@@ -4576,7 +4599,7 @@
     if (form.id === 'person-form') {
       e.preventDefault();
       var pe = form.elements;
-      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active',
+      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), portalContact: pe.portalContact.checked, portalTitle: pe.portalTitle.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active',
         schools: Array.prototype.slice.call(form.querySelectorAll('input[name="schools"]:checked')).map(function (i) { return i.value; }) };
       var pbtn = form.querySelector('[type="submit"]');
       pbtn.disabled = true; pbtn.textContent = 'Saving...';

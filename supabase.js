@@ -129,10 +129,8 @@
         regFields: REG_FIELDS,
         builtAt: new Date().toISOString()
       };
-      if (a.role !== 'school_admin') {
-        out.apps = links.filter(function (l) { return l.kind === 'app'; }).map(function (l) { return { name: l.name, url: l.url, icon: l.icon }; });
-        out.todo = [];
-      }
+      out.apps = links.filter(function (l) { return l.kind === 'app'; }).map(function (l) { return { name: l.name, url: l.url, icon: l.icon }; });
+      if (a.role !== 'school_admin') out.todo = [];
       var dash = links.filter(function (l) { return l.kind === 'dashboard'; })[0];
       if (dash && a.role === 'manager') out.inventoryDashboardUrl = dash.url;
       if (has('map')) out.locations = [];
@@ -268,7 +266,7 @@
           return r ? { orders: Number(r.orders) || 0, done: Number(r.done) || 0, units: Number(r.units) || 0, unitsDone: Number(r.units_done) || 0, due: r.due || '', lastDone: r.last_done || '' } : null;
         });
       };
-      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id })]).then(function (r) {
+      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id }), rpc('college_contacts').then(null, function () { return []; })]).then(function (r) {
         var p = r[0] || {};
         var stock = mine(r[4]).filter(function (x) { return Number(x.ordered) > 0 || x.in_stock != null; })
           .map(function (x) { return { label: x.category, ordered: Number(x.ordered) || 0, inStock: x.in_stock == null ? null : Number(x.in_stock) }; })
@@ -279,7 +277,7 @@
             lines: (o.lines || []).map(function (l) { return { name: String(l.name || '').trim(), qty: Number(l.qty) || 0, term: l.term || '' }; }) };
         });
         return { contract: p.contract || null, invoices: p.invoices || [], kit: p.kit || [], season: { delivery: r[1], fall: r[2], spring: r[3] }, stock: stock,
-          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [] };
+          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [], collegeContacts: r[6] || [] };
       });
     });
   }
@@ -1868,7 +1866,7 @@
 
   function loadTeam(appNames) {
     return Promise.all([
-      db().from('profiles').select('id, user_id, email, full_name, phone, role, status, created_at, updated_at'),
+      db().from('profiles').select('id, user_id, email, full_name, phone, portal_contact, portal_title, role, status, created_at, updated_at'),
       db().from('profile_schools').select('profile_id, school_id'),
       loadSchools(), userId()
     ]).then(function (r) {
@@ -1879,7 +1877,7 @@
       var scope = {};
       r[1].data.forEach(function (x) { if (nameOf[x.school_id]) (scope[x.profile_id] = scope[x.profile_id] || []).push(nameOf[x.school_id]); });
       return r[0].data.map(function (p) {
-        return { id: p.id, email: p.email, name: p.full_name || '', phone: p.phone || '', role: TEAM_ROLE_NAMES[p.role] || p.role, status: p.status === 'active' ? 'Active' : 'Inactive',
+        return { id: p.id, email: p.email, name: p.full_name || '', phone: p.phone || '', portalContact: !!p.portal_contact, portalTitle: p.portal_title || '', role: TEAM_ROLE_NAMES[p.role] || p.role, status: p.status === 'active' ? 'Active' : 'Inactive',
           schools: (scope[p.id] || []).sort(), signedIn: !!p.user_id, me: !!p.user_id && p.user_id === r[3], addedAt: p.created_at, updatedAt: p.updated_at };
       }).sort(function (a, b) { return (a.status === b.status ? 0 : a.status === 'Active' ? -1 : 1) || a.role.localeCompare(b.role) || (a.name || a.email).localeCompare(b.name || b.email); });
     });
@@ -1908,7 +1906,7 @@
         if (!sid) throw new Error('School not found: ' + wanted[i]);
         if (ids.indexOf(sid) === -1) ids.push(sid);
       }
-      var row = { full_name: name || null, phone: phone, role: role, status: p.status === 'Inactive' ? 'inactive' : 'active' };
+      var row = { full_name: name || null, phone: phone, portal_contact: !!p.portalContact, portal_title: String(p.portalTitle || '').trim().slice(0, 80), role: role, status: p.status === 'Inactive' ? 'inactive' : 'active' };
       var write = p.id ? db().from('profiles').update(row).eq('id', p.id).select('id, email')
         : db().from('profiles').insert(Object.assign({ email: email }, row)).select('id, email');
       return write.then(function (res) {
