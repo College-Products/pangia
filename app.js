@@ -1867,25 +1867,58 @@
     ]
   };
 
+  // Edits made in Pangia wait in Supabase until Apps Script writes them into the Sheet (about every 5 minutes).
+  var LOG_EDIT_FIELDS = { cm: { status: 'status', by: 'completedBy', date: 'completed', notes: 'notes' }, collection: { status: 'status', by: 'collectedBy', date: 'collected', notes: 'notes' } };
+  var LOG_STATUSES = { cm: ['Pending', 'Partially Completed', 'Completed', 'Cancelled', 'No Action Needed'], collection: ['Pending', 'Collected'] };
+
+  function logEditFor(t, r) {
+    if (!t.edits || !t.kind || r.rowNo == null) return null;
+    var hit = null;
+    t.edits.forEach(function (e) {
+      if (e.kind === t.kind && e.rowNo === r.rowNo && norm(e.match.studentName || '') === norm(r.student || '') && norm(e.match.hall || '') === norm(r.hall || '') && norm(e.match.room || '') === norm(r.room || '')) hit = e;
+    });
+    return hit;
+  }
+  // The row as it will look once a pending edit reaches the Sheet.
+  function logRowView(t, r) {
+    var e = logEditFor(t, r);
+    if (!e || e.status !== 'pending') return { row: r, edit: e };
+    var v = {};
+    Object.keys(r).forEach(function (k) { v[k] = r[k]; });
+    var map = LOG_EDIT_FIELDS[t.kind];
+    Object.keys(e.changes).forEach(function (f) { if (map[f]) v[map[f]] = e.changes[f].new || ''; });
+    return { row: v, edit: e };
+  }
+
   function logRowsHtml(id) {
     var t = state.logTables[id];
     if (!t) return '';
     var q = norm(t.q || '');
-    var rows = t.rows.filter(function (r) {
-      if (t.openOnly && !LOG_OPEN.test(r.status || '')) return false;
+    var cols = t.cols.length + (t.editable ? 1 : 0);
+    var rows = t.rows.map(function (r, i) { var x = logRowView(t, r); x.i = i; return x; }).filter(function (x) {
+      var r = x.row;
+      if (t.openOnly && !LOG_OPEN.test(r.status || '') && !(x.edit && x.edit.status === 'pending')) return false;
       return !q || norm(Object.keys(r).map(function (k) { return typeof r[k] === 'string' ? r[k] : ''; }).join(' ')).indexOf(q) !== -1;
     });
-    if (!rows.length) return '<tr><td colspan="' + t.cols.length + '"><div class="empty">' + (t.rows.length ? 'No rows match.' : 'Nothing on this log yet.') + '</div></td></tr>';
-    return rows.slice(0, 500).map(function (r) { return '<tr>' + t.cols.map(function (c) { return '<td>' + c[1](r) + '</td>'; }).join('') + '</tr>'; }).join('') +
-      (rows.length > 500 ? '<tr><td colspan="' + t.cols.length + '"><div class="small muted">Showing the first 500 of ' + fmtNum(rows.length) + '. Search to narrow it down.</div></td></tr>' : '');
+    if (!rows.length) return '<tr><td colspan="' + cols + '"><div class="empty">' + (t.rows.length ? 'No rows match.' : 'Nothing on this log yet.') + '</div></td></tr>';
+    return rows.slice(0, 500).map(function (x) {
+      var e = x.edit;
+      var note = !e ? '' : e.status === 'pending' ? '<div><span class="badge sm b-info">Saving to Sheet</span></div>'
+        : e.status !== 'applied' ? '<div class="small" style="color:var(--bad)">Not saved: ' + esc(e.message || 'the Sheet could not be updated.') + '</div>' : '';
+      return '<tr>' + t.cols.map(function (c, ci) { return '<td>' + c[1](x.row) + (c[0] === 'Status' ? note : '') + '</td>'; }).join('') +
+        (t.editable ? '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-log" data-log="' + id + '" data-i="' + x.i + '" aria-label="Edit this row" title="Edit">' + icon('pencil', 15, 2) + '</button></td>' : '') + '</tr>';
+    }).join('') +
+      (rows.length > 500 ? '<tr><td colspan="' + cols + '"><div class="small muted">Showing the first 500 of ' + fmtNum(rows.length) + '. Search to narrow it down.</div></td></tr>' : '');
   }
 
   // One log as a searchable table. id is unique per page; url is the Google Sheet (staff only).
+  // opts.kind and opts.edits turn on editing (staff with the logs cap and Campus Managers).
   function logTableCard(id, title, rows, cols, opts) {
     opts = opts || {};
     state.logTables = state.logTables || {};
     var prev = state.logTables[id] || {};
-    state.logTables[id] = { rows: rows, cols: cols, q: prev.q || '', openOnly: prev.openOnly != null ? prev.openOnly : true };
+    state.logTables[id] = { rows: rows, cols: cols, q: prev.q || '', openOnly: prev.openOnly != null ? prev.openOnly : true,
+      kind: opts.kind || '', edits: opts.edits || null, editable: !!(opts.kind && opts.edits) };
     var t = state.logTables[id];
     var open = rows.filter(function (r) { return LOG_OPEN.test(r.status || ''); }).length;
     var url = safeUrl(opts.url);
@@ -1894,16 +1927,67 @@
       '<div class="row" style="gap:8px"><input type="search" class="log-q" data-log="' + id + '" placeholder="Search" aria-label="Search ' + esc(title) + '" value="' + esc(t.q) + '" style="width:200px">' +
       '<label class="checkline"><input type="checkbox" class="log-open" data-log="' + id + '"' + (t.openOnly ? ' checked' : '') + '> Open only</label>' +
       (url ? '<a class="btn sm" href="' + esc(url) + '" target="_blank" rel="noopener">Open Sheet' + icon('ext', 14, 2) + '</a>' : '') + '</div></div>' +
-      '<div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c[0]) + '</th>'; }).join('') + '</tr></thead>' +
+      '<div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c[0]) + '</th>'; }).join('') +
+      (t.editable ? '<th><span class="sr-only">Edit</span></th>' : '') + '</tr></thead>' +
       '<tbody id="' + id + '-rows">' + logRowsHtml(id) + '</tbody></table></div></section>';
+  }
+
+  function openLogEditModal(id, i) {
+    var t = state.logTables && state.logTables[id];
+    var r = t && t.rows[i];
+    if (!t || !t.editable || !r || !r.id) return;
+    var v = logRowView(t, r).row;
+    var map = LOG_EDIT_FIELDS[t.kind];
+    var cm = t.kind === 'cm';
+    var statuses = LOG_STATUSES[t.kind].slice();
+    if (v.status && statuses.indexOf(v.status) === -1) statuses.unshift(v.status);
+    closePalette();
+    state.modal = true;
+    $('#palette-root').innerHTML = '<div class="overlay" data-action="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="le-h">' +
+      '<div class="card-head"><h2 id="le-h" style="font-family:var(--display);font-size:20px;font-weight:800">' + (cm ? 'Update task' : 'Update pickup') + '</h2>' +
+      '<button type="button" class="copybtn" data-action="close-modal" aria-label="Close">' + icon('x', 18, 2) + '</button></div>' +
+      '<p class="small muted" style="margin:0 0 12px">' + esc(r.student || 'Student not set') + ' · ' + esc([r.hall, r.room].filter(Boolean).join(', ') || 'No hall or room') + ' · ' + esc(cm ? r.action : r.product) + '</p>' +
+      '<form class="form" id="log-edit-form" data-log="' + id + '" data-i="' + i + '" novalidate><div class="fields">' +
+      '<div class="field"><label for="le-status">Status</label><select id="le-status" name="status">' + statuses.map(function (s) { return '<option' + (s === v.status ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field"><label for="le-by">' + (cm ? 'Completed by' : 'Collected by') + '</label><input id="le-by" name="by" maxlength="120" value="' + esc(v[map.by] || '') + '"></div>' +
+      '<div class="field"><label for="le-date">' + (cm ? 'Date completed' : 'Date collected') + '</label><input id="le-date" name="date" type="date" value="' + esc(v[map.date] || '') + '"></div>' +
+      '<div class="field full"><label for="le-notes">Notes</label><textarea id="le-notes" name="notes" rows="3" maxlength="2000">' + esc(v.notes || '') + '</textarea></div>' +
+      '</div><div class="formfoot" style="border:0;padding:0"><span class="small muted">Saved to the Google Sheet within about 5 minutes.</span>' +
+      '<button type="submit" class="btn primary">Save</button></div></form></div></div>';
+    var first = $('#le-status');
+    if (first) first.focus();
+  }
+
+  function saveLogEdit(form) {
+    var id = form.getAttribute('data-log'), i = Number(form.getAttribute('data-i'));
+    var t = state.logTables && state.logTables[id];
+    var r = t && t.rows[i];
+    if (!r) return;
+    var el = form.elements;
+    var values = { status: el.status.value, by: el.by.value.trim(), date: el.date.value, notes: el.notes.value.trim() };
+    var btn = form.querySelector('[type="submit"]');
+    btn.disabled = true; btn.textContent = 'Saving...';
+    PangiaDB.queueLogEdit(t.kind, r.id, values).then(function (e) {
+      var old = logEditFor(t, r);
+      if (old && old.status === 'pending') t.edits.splice(t.edits.indexOf(old), 1);
+      if (e) t.edits.push(e);
+      closeModal();
+      toast(e ? 'Saved. It goes into the Google Sheet within about 5 minutes.' : 'No changes to save.');
+      var tb = document.getElementById(id + '-rows');
+      if (tb) tb.innerHTML = logRowsHtml(id);
+    }).catch(function (err) {
+      btn.disabled = false; btn.textContent = 'Save';
+      toast(err.message || 'Could not save the change.', true);
+    });
   }
 
   // Staff and Campus Managers on a school page.
   function schoolLogCards(s, lr) {
     if (!lr || (!lr.cm.length && !lr.collection.length && !lr.syncedAt)) return '';
     var pay = isManager() || can('finance');
-    return logTableCard('lg-cm', 'CM Log', lr.cm, LOG_COLS.cm.concat(pay ? LOG_COLS.cmPay : []), { url: s.cmLogUrl, syncedAt: lr.syncedAt }) +
-      logTableCard('lg-col', 'Collection Log', lr.collection, LOG_COLS.collection, { url: s.collectionLogUrl, syncedAt: lr.syncedAt });
+    var edits = useDb() && lr.edits ? lr.edits : null;
+    return logTableCard('lg-cm', 'CM Log', lr.cm, LOG_COLS.cm.concat(pay ? LOG_COLS.cmPay : []), { url: s.cmLogUrl, syncedAt: lr.syncedAt, kind: 'cm', edits: edits }) +
+      logTableCard('lg-col', 'Collection Log', lr.collection, LOG_COLS.collection, { url: s.collectionLogUrl, syncedAt: lr.syncedAt, kind: 'collection', edits: edits });
   }
 
   // School Admins: tasks and pickups without student details.
@@ -4298,6 +4382,7 @@
       return;
     }
     if (name === 'add-contact') return openContactModal(null, (el && el.getAttribute('data-school')) || currentSchoolName() || state.contactSchool);
+    if (name === 'edit-log' && el) return openLogEditModal(el.getAttribute('data-log'), Number(el.getAttribute('data-i')));
     if (name === 'edit-contact' && el) {
       var id = el.getAttribute('data-id');
       var ct = (state.data.contacts || []).filter(function (c) { return c.id === id; })[0];
@@ -4773,6 +4858,7 @@
       });
       return;
     }
+    if (form.id === 'log-edit-form') { e.preventDefault(); saveLogEdit(form); return; }
     if (form.id === 'contact-modal-form') {
       e.preventDefault();
       var el = form.elements;

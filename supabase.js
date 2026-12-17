@@ -308,27 +308,39 @@
             (withPay ? ', cm_task_office(compensation_type, pay_per_job, hours_worked, date_paid, paid_by)' : '')).eq('school_id', id).order('row_no');
         }),
         allRows(function () {
-          return db().from('collection_tasks').select('row_no, student_name, student_id, phone, hall, room, product, upgrades, services, run, status, collected_by, date_collected, notes').eq('school_id', id).order('row_no');
+          return db().from('collection_tasks').select('id, row_no, student_name, student_id, phone, hall, room, product, upgrades, services, run, status, collected_by, date_collected, notes').eq('school_id', id).order('row_no');
         }),
-        db().from('log_syncs').select('kind, synced_at').eq('school_id', id)
+        db().from('log_syncs').select('kind, synced_at').eq('school_id', id),
+        db().from('log_edits').select('id, kind, row_no, match, changes, status, message, created_by_name, updated_at').eq('school_id', id)
+          .or('status.eq.pending,updated_at.gt.' + new Date(Date.now() - 7 * 86400000).toISOString()).order('created_at')
       ]).then(function (r) {
         var synced = (r[2].data || []).map(function (x) { return x.synced_at; }).sort().pop() || null;
         return {
           syncedAt: synced,
+          edits: (r[3].data || []).map(logEditOf),
           cm: r[0].map(function (t) {
             var o = Array.isArray(t.cm_task_office) ? t.cm_task_office[0] : t.cm_task_office;
-            return { order: t.order_number || '', studentId: t.student_id || '', student: t.student_name || '', hall: t.hall || '', room: t.room || '', phone: t.phone || '',
+            return { id: t.id, rowNo: t.row_no, order: t.order_number || '', studentId: t.student_id || '', student: t.student_name || '', hall: t.hall || '', room: t.room || '', phone: t.phone || '',
               action: t.action_required || '', upgrades: t.upgrades || '', services: t.services || '', priority: t.priority || '', taskNotes: t.task_notes || '',
               added: t.date_added || '', status: t.status || '', completedBy: t.completed_by || '', completed: t.date_completed || '', notes: t.notes || '',
               pay: o ? { type: o.compensation_type || '', perJob: o.pay_per_job || '', hours: o.hours_worked || '', paid: o.date_paid || '', paidBy: o.paid_by || '' } : null };
           }),
           collection: r[1].map(function (c) {
-            return { student: c.student_name || '', studentId: c.student_id || '', phone: c.phone || '', hall: c.hall || '', room: c.room || '', product: c.product || '',
+            return { id: c.id, rowNo: c.row_no, student: c.student_name || '', studentId: c.student_id || '', phone: c.phone || '', hall: c.hall || '', room: c.room || '', product: c.product || '',
               upgrades: c.upgrades || '', services: c.services || '', run: c.run || '', status: c.status || '', collectedBy: c.collected_by || '', collected: c.date_collected || '', notes: c.notes || '' };
           })
         };
       });
     });
+  }
+
+  function logEditOf(e) {
+    return { id: e.id, kind: e.kind, rowNo: e.row_no, match: e.match || {}, changes: e.changes || {}, status: e.status, message: e.message || '', by: e.created_by_name || '', at: e.updated_at };
+  }
+
+  /** Queues a change to one log row. Apps Script writes it into the Google Sheet. values: {status, by, date, notes}. Returns the edit, or null when nothing changed. */
+  function queueLogEdit(kind, rowId, values) {
+    return rpc('queue_log_edit', { p_kind: kind, p_id: rowId, p_values: values }).then(function (e) { return e ? logEditOf(e) : null; });
   }
 
   /** One school's messages, oldest first. */
@@ -1986,6 +1998,7 @@
 
   window.PangiaDB = {
     loadLogRows: loadLogRows,
+    queueLogEdit: queueLogEdit,
     brandFor: brandFor,
     logoUrl: logoUrl,
     saveSchoolBrand: saveSchoolBrand,

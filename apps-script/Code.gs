@@ -547,61 +547,229 @@ function testSupabaseLogSync() {
 }
 
 /**
- * Logs in Pangia, phase 1: copies every CM Log and Collection Log row to Supabase (the sync-log-rows function).
- * Only logs whose Sheet changed since the last copy are sent. Stops after 4.5 minutes and carries on next run.
- * Uses the same Script Properties as pushLogsToSupabase_. Run setupLogRowsSync() once to start the 15-minute timer.
+ * Logs in Pangia: the Google Sheets stay the master copy of the CM and Collection Logs.
+ *   syncLogRows     copies every changed log to Supabase (the sync-log-rows function). Every 15 minutes.
+ *   applyLogEdits   writes changes made in Pangia into the Sheets (the log-edits function). Every 5 minutes.
+ * Both use the SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET Script Properties.
+ * Run setupLogRowsSync() once to start both timers.
  */
-function syncLogRows() {
+function logsEndpoint_(name) {
   const props = PropertiesService.getScriptProperties();
   const base = props.getProperty('SUPABASE_LOGS_URL');
   const secret = props.getProperty('SUPABASE_LOGS_SECRET');
-  if (!base || !secret) return 'Not set up yet: add SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET in Script Properties.';
-  const url = base.replace(/sync-logs\/?$/, 'sync-log-rows');
-  const started = Date.now();
-  const done = { sent: 0, skipped: 0, failed: 0, unmatched: [] };
-  const fileIdOf = u => { const m = String(u || '').match(/\/d\/([A-Za-z0-9_-]{10,})/); return m ? m[1] : ''; };
+  if (!base || !secret) return null;
+  return { url: base.replace(/sync-logs\/?$/, name), secret: secret };
+}
+
+function logFileId_(u) { const m = String(u || '').match(/\/d\/([A-Za-z0-9_-]{10,})/); return m ? m[1] : ''; }
+
+function logJobs_() {
   const jobs = [];
   (getSnapshot_().schools || []).forEach(s => {
-    if (fileIdOf(s.cmLogUrl)) jobs.push({ kind: 'cm', school: s.name, id: fileIdOf(s.cmLogUrl) });
-    if (fileIdOf(s.collectionLogUrl)) jobs.push({ kind: 'collection', school: s.name, id: fileIdOf(s.collectionLogUrl) });
+    if (logFileId_(s.cmLogUrl)) jobs.push({ kind: 'cm', school: s.name, id: logFileId_(s.cmLogUrl) });
+    if (logFileId_(s.collectionLogUrl)) jobs.push({ kind: 'collection', school: s.name, id: logFileId_(s.collectionLogUrl) });
   });
-  for (const job of jobs) {
-    if (Date.now() - started > 270000) break;
-    const seenKey = 'LOGROWS_' + job.id;
-    try {
-      const changed = DriveApp.getFileById(job.id).getLastUpdated().getTime();
-      if (String(changed) === props.getProperty(seenKey)) { done.skipped++; continue; }
-      const ss = SpreadsheetApp.openById(job.id);
-      const sheet = job.kind === 'cm' ? (ss.getSheetByName('New Log') || ss.getSheets()[0]) : ss.getSheets()[0];
-      const headerRow = job.kind === 'cm' ? 2 : 1;
-      const width = Math.max(sheet.getLastColumn(), job.kind === 'cm' ? 23 : 14);
-      const last = sheet.getLastRow();
-      const headers = sheet.getRange(headerRow, 1, 1, width).getDisplayValues()[0];
-      const rows = last > headerRow ? sheet.getRange(headerRow + 1, 1, last - headerRow, width).getDisplayValues() : [];
-      const res = UrlFetchApp.fetch(url, {
-        method: 'post', contentType: 'application/json', headers: { 'x-pangia-secret': secret }, muteHttpExceptions: true,
-        payload: JSON.stringify({ kind: job.kind, school: job.school, fileId: job.id, headers: headers, rows: rows, firstRow: headerRow + 1 })
-      });
-      const out = JSON.parse(res.getContentText() || '{}');
-      if (res.getResponseCode() !== 200 || out.error) throw new Error(res.getResponseCode() + ' ' + (out.error || ''));
-      if (out.unmatched) done.unmatched.push(out.unmatched);
-      props.setProperty(seenKey, String(changed));
-      done.sent++;
-    } catch (e) {
-      done.failed++;
-      console.warn('Log rows for ' + job.school + ' (' + job.kind + ') failed: ' + e);
+  return jobs;
+}
+
+/** The tab, header row and minimum width of each log. */
+function logSheet_(kind, ss) {
+  const sheet = kind === 'cm' ? (ss.getSheetByName('New Log') || ss.getSheets()[0]) : ss.getSheets()[0];
+  return { sheet: sheet, headerRow: kind === 'cm' ? 2 : 1, minWidth: kind === 'cm' ? 23 : 14 };
+}
+
+/** Copies one log to Supabase. Returns 'sent', 'skipped' or an unmatched school name. Throws on failure. */
+function syncOneLog_(job, ep, force) {
+  const props = PropertiesService.getScriptProperties();
+  const seenKey = 'LOGROWS_' + job.id;
+  const changed = DriveApp.getFileById(job.id).getLastUpdated().getTime();
+  if (!force && String(changed) === props.getProperty(seenKey)) return 'skipped';
+  const t = logSheet_(job.kind, SpreadsheetApp.openById(job.id));
+  const width = Math.max(t.sheet.getLastColumn(), t.minWidth);
+  const last = t.sheet.getLastRow();
+  const headers = t.sheet.getRange(t.headerRow, 1, 1, width).getDisplayValues()[0];
+  const rows = last > t.headerRow ? t.sheet.getRange(t.headerRow + 1, 1, last - t.headerRow, width).getDisplayValues() : [];
+  const res = UrlFetchApp.fetch(ep.url, {
+    method: 'post', contentType: 'application/json', headers: { 'x-pangia-secret': ep.secret }, muteHttpExceptions: true,
+    payload: JSON.stringify({ kind: job.kind, school: job.school, fileId: job.id, headers: headers, rows: rows, firstRow: t.headerRow + 1 })
+  });
+  const out = JSON.parse(res.getContentText() || '{}');
+  if (res.getResponseCode() !== 200 || out.error) throw new Error(res.getResponseCode() + ' ' + (out.error || ''));
+  props.setProperty(seenKey, String(changed));
+  return out.unmatched ? 'unmatched:' + out.unmatched : 'sent';
+}
+
+/** Copies every CM Log and Collection Log whose Sheet changed since the last copy. Stops after 4.5 minutes and carries on next run. */
+function syncLogRows() {
+  const ep = logsEndpoint_('sync-log-rows');
+  if (!ep) return 'Not set up yet: add SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET in Script Properties.';
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return 'Another log job is running. This run was skipped.';
+  try {
+    const started = Date.now();
+    const done = { sent: 0, skipped: 0, failed: 0, unmatched: [] };
+    const jobs = logJobs_();
+    for (const job of jobs) {
+      if (Date.now() - started > 270000) break;
+      try {
+        const r = syncOneLog_(job, ep, false);
+        if (r === 'skipped') done.skipped++;
+        else { done.sent++; if (r.indexOf('unmatched:') === 0) done.unmatched.push(r.slice(10)); }
+      } catch (e) {
+        done.failed++;
+        console.warn('Log rows for ' + job.school + ' (' + job.kind + ') failed: ' + e);
+      }
     }
+    const msg = 'Log rows: ' + done.sent + ' sent, ' + done.skipped + ' unchanged, ' + done.failed + ' failed' +
+      (done.unmatched.length ? ', not in Pangia: ' + done.unmatched.join(', ') : '') + ', ' + jobs.length + ' logs in all.';
+    console.log(msg);
+    return msg;
+  } finally {
+    lock.releaseLock();
   }
-  const msg = 'Log rows: ' + done.sent + ' sent, ' + done.skipped + ' unchanged, ' + done.failed + ' failed' +
-    (done.unmatched.length ? ', not in Pangia: ' + done.unmatched.join(', ') : '') + ', ' + jobs.length + ' logs in all.';
+}
+
+// Columns each edit can touch, by header name (lowercase letters and digits only, matched by prefix), with the
+// usual column (0-based) when a header is missing. Same layout as the CM Log Automation project's COL constants.
+const LOG_EDIT_COLS = {
+  cm: { studentName: ['studentname', 1], hall: ['hall', 2], room: ['room', 3], action: ['actionrequired', 5], status: ['status', 11],
+    by: ['completedby', 12], date: ['datecompleted', 13], notes: ['notes', 14], key: ['key', 20] },
+  collection: { studentName: ['studentname', 1], hall: ['hall', 4], room: ['room', 5], product: ['product', 6], status: ['status', 10],
+    by: ['collectedby', 11], date: ['datecollect', 12], notes: ['notes', 13] }
+};
+const LOG_EDIT_LABELS = { status: 'Status', by: 'Completed or collected by', date: 'Date', notes: 'Notes' };
+
+function logColumns_(kind, headers) {
+  const keyOf = s => String(s || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  const keys = headers.map(keyOf);
+  const spec = LOG_EDIT_COLS[kind];
+  const out = {};
+  Object.keys(spec).forEach(f => {
+    const i = keys.findIndex(k => k === spec[f][0] || k.indexOf(spec[f][0]) === 0);
+    out[f] = i !== -1 ? i : spec[f][1];
+  });
+  return out;
+}
+
+/** A cell as text the way Pangia stores it: dates as YYYY-MM-DD, everything else trimmed. */
+function logCellText_(field, value, shown) {
+  if (field === 'date') {
+    if (value instanceof Date && !isNaN(value.getTime())) return Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    const s = String(shown || '').trim();
+    const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+    if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return y + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2); }
+    return s.slice(0, 10);
+  }
+  return String(shown == null ? '' : shown).trim();
+}
+
+/**
+ * Writes changes made in Pangia into the Sheets. Each edit is checked first: if someone changed the same cell
+ * in the Sheet since, the Sheet's value is kept and Pangia shows the edit as not applied.
+ * Logs that got edits are copied back to Supabase straight away.
+ */
+function applyLogEdits() {
+  const ep = logsEndpoint_('log-edits');
+  if (!ep) return 'Not set up yet.';
+  const call = body => {
+    const res = UrlFetchApp.fetch(ep.url, { method: 'post', contentType: 'application/json', headers: { 'x-pangia-secret': ep.secret },
+      muteHttpExceptions: true, payload: JSON.stringify(body) });
+    const out = JSON.parse(res.getContentText() || '{}');
+    if (res.getResponseCode() !== 200 || out.error) throw new Error('log-edits replied ' + res.getResponseCode() + ' ' + (out.error || ''));
+    return out;
+  };
+  const edits = call({ action: 'pending' }).edits || [];
+  if (!edits.length) return 'No log edits waiting.';
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return 'Another log job is running. Edits wait for the next run.';
+  const results = [];
+  const touched = {};
+  try {
+    const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const groups = {};
+    edits.forEach(e => { const k = e.kind + '|' + (e.fileId || ''); (groups[k] = groups[k] || []).push(e); });
+    Object.keys(groups).forEach(gk => {
+      const list = groups[gk];
+      const kind = list[0].kind, fileId = list[0].fileId;
+      if (!fileId) { list.forEach(e => results.push({ id: e.id, status: 'failed', message: 'This school\'s log has not been copied yet.' })); return; }
+      let t, cols, values, shown, first;
+      try {
+        t = logSheet_(kind, SpreadsheetApp.openById(fileId));
+        const width = Math.max(t.sheet.getLastColumn(), t.minWidth);
+        const last = t.sheet.getLastRow();
+        first = t.headerRow + 1;
+        cols = logColumns_(kind, t.sheet.getRange(t.headerRow, 1, 1, width).getDisplayValues()[0]);
+        const range = last >= first ? t.sheet.getRange(first, 1, last - t.headerRow, width) : null;
+        values = range ? range.getValues() : [];
+        shown = range ? range.getDisplayValues() : [];
+      } catch (err) {
+        console.warn('Could not open the log for ' + list[0].school + ': ' + err);
+        list.forEach(e => results.push({ id: e.id, status: 'failed', message: 'Could not open the Google Sheet.' }));
+        return;
+      }
+      const ids = kind === 'cm' ? ['studentName', 'hall', 'room', 'action'] : ['studentName', 'hall', 'room', 'product'];
+      const same = (i, m) => (kind !== 'cm' || !m.key || String(shown[i][cols.key]).trim() === m.key) &&
+        ids.every(f => norm(shown[i][cols[f]]) === norm(m[f]));
+      list.forEach(e => {
+        try {
+          let i = e.row - first;
+          if (!(i >= 0 && i < shown.length && same(i, e.match))) {
+            const hits = [];
+            shown.forEach((r, j) => { if (same(j, e.match)) hits.push(j); });
+            i = hits.length === 1 ? hits[0] : -1;
+          }
+          if (i < 0) { results.push({ id: e.id, status: 'failed', message: 'That row was moved or removed in the Sheet.' }); return; }
+          const fields = Object.keys(e.changes || {}).filter(f => LOG_EDIT_LABELS[f]);
+          const clash = fields.filter(f => {
+            const now = logCellText_(f, values[i][cols[f]], shown[i][cols[f]]);
+            return now !== String(e.changes[f].old || '') && now !== String(e.changes[f].new || '');
+          });
+          if (clash.length) {
+            results.push({ id: e.id, status: 'conflict', message: 'Changed in the Sheet since: ' + clash.map(f => LOG_EDIT_LABELS[f]).join(', ') + '. The Sheet\'s values were kept.' });
+            return;
+          }
+          fields.forEach(f => {
+            const v = String(e.changes[f].new || '');
+            const cell = t.sheet.getRange(first + i, cols[f] + 1);
+            if (f === 'date' && v) {
+              const p = v.split('-').map(Number);
+              cell.setValue(new Date(p[0], p[1] - 1, p[2])).setNumberFormat('yyyy-mm-dd');
+            } else {
+              cell.setValue(v);
+            }
+            values[i][cols[f]] = v;
+            shown[i][cols[f]] = v;
+          });
+          results.push({ id: e.id, status: 'applied', message: '' });
+          touched[fileId] = { kind: kind, school: e.school, id: fileId };
+        } catch (err) {
+          console.warn('Log edit ' + e.id + ' failed: ' + err);
+          results.push({ id: e.id, status: 'failed', message: 'The Sheet refused the change. ' + String(err.message || err).slice(0, 200) });
+        }
+      });
+    });
+    SpreadsheetApp.flush();
+    call({ action: 'results', results: results });
+    const rowsEp = logsEndpoint_('sync-log-rows');
+    Object.keys(touched).forEach(id => {
+      try { syncOneLog_(touched[id], rowsEp, true); } catch (err) { console.warn('Copy after edits failed for ' + touched[id].school + ': ' + err); }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  const count = s => results.filter(r => r.status === s).length;
+  const msg = 'Log edits: ' + count('applied') + ' saved to the Sheets, ' + count('conflict') + ' kept the Sheet\'s value, ' + count('failed') + ' failed.';
   console.log(msg);
   return msg;
 }
 
-/** Run once by hand: starts the 15-minute timer for syncLogRows and runs it the first time. */
+/** Run once by hand: starts the timers (copy every 15 minutes, edits every 5) and copies the logs the first time. */
 function setupLogRowsSync() {
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncLogRows').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => ['syncLogRows', 'applyLogEdits'].indexOf(t.getHandlerFunction()) !== -1).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('syncLogRows').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('applyLogEdits').timeBased().everyMinutes(5).create();
+  console.log(applyLogEdits());
   console.log(syncLogRows());
 }
 
