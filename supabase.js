@@ -266,7 +266,7 @@
           return r ? { orders: Number(r.orders) || 0, done: Number(r.done) || 0, units: Number(r.units) || 0, unitsDone: Number(r.units_done) || 0, due: r.due || '', lastDone: r.last_done || '' } : null;
         });
       };
-      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id }), rpc('college_contacts').then(null, function () { return []; }), rpc('portal_logs', { p_school: id }).then(null, function () { return null; })]).then(function (r) {
+      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id }), rpc('college_contacts').then(null, function () { return []; }), rpc('portal_logs', { p_school: id }).then(null, function () { return null; }), rpc('program_offers', { p_school: id }).then(null, function () { return null; })]).then(function (r) {
         var p = r[0] || {};
         var stock = mine(r[4]).filter(function (x) { return Number(x.ordered) > 0 || x.in_stock != null; })
           .map(function (x) { return { label: x.category, ordered: Number(x.ordered) || 0, inStock: x.in_stock == null ? null : Number(x.in_stock) }; })
@@ -277,10 +277,23 @@
             lines: (o.lines || []).map(function (l) { return { name: String(l.name || '').trim(), qty: Number(l.qty) || 0, term: l.term || '' }; }) };
         });
         return { contract: p.contract || null, invoices: p.invoices || [], kit: p.kit || [], season: { delivery: r[1], fall: r[2], spring: r[3] }, stock: stock,
-          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [], collegeContacts: r[6] || [], logs: r[7] || null };
+          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [], collegeContacts: r[6] || [], logs: r[7] || null, programs: r[8] || null, schoolId: id };
       });
     });
   }
+
+  /* ---- Programs: what a school has with us, and what else we offer ---- */
+
+  function programsFor(schoolName) {
+    return loadSchools().then(function (schools) {
+      var id = schoolIdFor(schoolName, schools);
+      return id ? rpc('program_offers', { p_school: id }).then(function (l) { return { schoolId: id, list: l || [] }; }) : { schoolId: null, list: [] };
+    });
+  }
+  /** School Admins: "I'm interested". Returns the updated list. */
+  function programInterest(schoolId, program) { return rpc('express_program_interest', { p_school: schoolId, p_program: program }); }
+  /** Managers: active true or false, or null for the automatic check. Returns the updated list. */
+  function setSchoolProgram(schoolId, program, active) { return rpc('set_school_program', { p_school: schoolId, p_program: program, p_active: active }); }
 
   /* ---- Logs in Pangia (phase 1: a copy of the Google Sheets, refreshed by Apps Script) ---- */
 
@@ -1998,6 +2011,9 @@
 
   window.PangiaDB = {
     loadLogRows: loadLogRows,
+    programsFor: programsFor,
+    programInterest: programInterest,
+    setSchoolProgram: setSchoolProgram,
     queueLogEdit: queueLogEdit,
     brandFor: brandFor,
     logoUrl: logoUrl,

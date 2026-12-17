@@ -1408,6 +1408,10 @@
       }
       work.push(PangiaDB.loadActivity(dbAppNames(), name, 10).then(function (a) { res.activity = a; },
         function (err) { console.warn('Supabase activity failed', err.detail || err); }));
+      if (isManager()) {
+        work.push(PangiaDB.programsFor(name).then(function (p) { res.programs = p; },
+          function (err) { console.warn('Supabase programs failed', err.detail || err); }));
+      }
       if (can('logs') || role() === 'Campus Manager') {
         work.push(PangiaDB.loadLogRows(name, isManager() || can('finance')).then(function (l) { res.logRows = l; },
           function (err) { console.warn('Supabase log rows failed', err.detail || err); }));
@@ -1506,7 +1510,7 @@
 
     var contractsCard = docs ? contractRecords(s.name, res, mgr) : '';
     var ob = res.onboarding, obCard = onboardingCard(ob, s.name), obFirst = ob && ob.started && ob.done < ob.total;
-    body.innerHTML = '<div class="grid">' + (obFirst ? obCard : '') + (s.health ? health : '') + contract + stock + contactsCard(s.name, res.contacts || [], res.contactHistory) + storageCard(s.name, res.storage, res.storageHistory) + contractsCard + (can('logs') || role() === 'Campus Manager' ? logs : '') + (can('logs') || role() === 'Campus Manager' ? schoolLogCards(s, res.logRows) : '') + profileCard(res.profile) + schoolAssetsCard(res.profile) + marketingKitCard(s.name) + (mgr && useDb() ? brandCard(s.name) : '') + billingCard(res.billing, s.name) + (can('inventory') ? inventoryCard(res.inventory, s.name) : '') + (obFirst ? '' : obCard) + people + activity + reg + editor + '</div>';
+    body.innerHTML = '<div class="grid">' + (obFirst ? obCard : '') + (s.health ? health : '') + contract + stock + contactsCard(s.name, res.contacts || [], res.contactHistory) + (res.programs ? programsCard(res.programs.list, res.programs.schoolId, true) : '') + storageCard(s.name, res.storage, res.storageHistory) + contractsCard + (can('logs') || role() === 'Campus Manager' ? logs : '') + (can('logs') || role() === 'Campus Manager' ? schoolLogCards(s, res.logRows) : '') + profileCard(res.profile) + schoolAssetsCard(res.profile) + marketingKitCard(s.name) + (mgr && useDb() ? brandCard(s.name) : '') + billingCard(res.billing, s.name) + (can('inventory') ? inventoryCard(res.inventory, s.name) : '') + (obFirst ? '' : obCard) + people + activity + reg + editor + '</div>';
   }
 
   function contractRecords(schoolName, res, editable) {
@@ -1656,6 +1660,41 @@
     });
   }
 
+  // "Your programs": what a school has with us, and what else we offer. Portal: "I'm interested". Managers: Auto, On or Off.
+  function programsCard(list, schoolId, manage) {
+    if (!list || !list.length) return '';
+    var row = function (x) {
+      var right;
+      if (manage) {
+        var v = x.set === true ? 'on' : x.set === false ? 'off' : 'auto';
+        right = '<select class="input" style="width:auto;padding:4px 8px;font-size:12px" data-program="' + esc(x.program) + '" data-school-id="' + esc(schoolId) + '" aria-label="' + esc(x.name) + '">' +
+          '<option value="auto"' + (v === 'auto' ? ' selected' : '') + '>Auto (' + (x.auto ? 'active' : 'not active') + ')</option>' +
+          '<option value="on"' + (v === 'on' ? ' selected' : '') + '>Active</option>' +
+          '<option value="off"' + (v === 'off' ? ' selected' : '') + '>Not active</option></select>' +
+          (x.interested ? '<span class="badge sm b-info">Interested ' + esc(fmtDate(String(x.interestedAt || '').slice(0, 10))) + '</span>' : '');
+      } else if (x.active) {
+        right = '<span class="badge sm b-good">Active</span>';
+      } else {
+        right = '<span class="badge sm b-mute">Not active</span>' + (x.interested
+          ? '<span class="small muted">We\'ll be in touch</span>'
+          : '<button type="button" class="btn sm" style="padding:3px 10px;font-size:12px" data-action="program-interest" data-program="' + esc(x.program) + '" data-school-id="' + esc(schoolId) + '">I\'m interested</button>');
+      }
+      return '<div class="row" style="justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)' + (x.active || manage ? '' : ';opacity:.75') + '">' +
+        '<span' + (x.active ? ' style="font-weight:600"' : '') + '>' + esc(x.name) + '</span><span class="row" style="gap:8px">' + right + '</span></div>';
+    };
+    var mine = list.filter(function (x) { return x.active; }), rest = list.filter(function (x) { return !x.active; });
+    return '<section class="card" id="programs-card" aria-labelledby="pt-prog"><div class="card-head"><h2 id="pt-prog">' + (manage ? 'Programs' : 'Your programs') + '</h2><span class="hint">' +
+      (manage ? 'Auto uses pricing, contracts and orders' : 'With College Products') + '</span></div>' +
+      (manage ? list.map(row).join('') : mine.map(row).join('') + rest.map(row).join('')) + '</section>';
+  }
+
+  function redrawPrograms(list, schoolId, manage) {
+    var old = document.getElementById('programs-card');
+    if (!old) return;
+    var t = document.createElement('div'); t.innerHTML = programsCard(list, schoolId, manage);
+    if (t.firstChild) old.replaceWith(t.firstChild);
+  }
+
   function portalCards(p) {
     var seasonRow = function (label, doneWord, x, dueLabel) {
       if (!x || !x.orders) return '<div class="row" style="justify-content:space-between"><b>' + label + '</b><span class="small muted">No orders yet</span></div>';
@@ -1718,7 +1757,7 @@
       }
     }
     state.portal = p;
-    return portalDashboard(p) + '<div class="grid">' + season + stock + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + invoices + kit + '</div>' + rentalsCard(p) + portalLogCards(p.logs);
+    return portalDashboard(p) + '<div class="grid">' + season + stock + campusCard(p.campusManagers) + collegeCard(p.collegeContacts) + programsCard(p.programs, p.schoolId, false) + invoices + kit + '</div>' + rentalsCard(p) + portalLogCards(p.logs);
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
@@ -4385,6 +4424,15 @@
       return;
     }
     if (name === 'add-contact') return openContactModal(null, (el && el.getAttribute('data-school')) || currentSchoolName() || state.contactSchool);
+    if (name === 'program-interest' && el) {
+      el.disabled = true;
+      PangiaDB.programInterest(el.getAttribute('data-school-id'), el.getAttribute('data-program')).then(function (list) {
+        redrawPrograms(list, el.getAttribute('data-school-id'), false);
+        toast('Thanks. Our team will reach out to set up a time.');
+        loadThreadInto(state.data.schools[0].name, 'school');
+      }, function (err) { el.disabled = false; toast(err.message || 'That did not go through. Please try again.', true); });
+      return;
+    }
     if (name === 'edit-log' && el) return openLogEditModal(el.getAttribute('data-log'), Number(el.getAttribute('data-i')));
     if (name === 'edit-contact' && el) {
       var id = el.getAttribute('data-id');
@@ -4667,6 +4715,15 @@
   });
 
   document.addEventListener('change', function (e) {
+    var pg = e.target.closest && e.target.closest('select[data-program]');
+    if (pg) {
+      var pv = pg.value === 'auto' ? null : pg.value === 'on';
+      pg.disabled = true;
+      PangiaDB.setSchoolProgram(pg.getAttribute('data-school-id'), pg.getAttribute('data-program'), pv).then(function (list) {
+        redrawPrograms(list, pg.getAttribute('data-school-id'), true); toast('Program updated');
+      }, function (err) { pg.disabled = false; toast(err.message || 'Could not save', true); });
+      return;
+    }
     if (e.target.classList && e.target.classList.contains('log-open')) {
       var lo = e.target.getAttribute('data-log');
       if (state.logTables && state.logTables[lo]) { state.logTables[lo].openOnly = e.target.checked; var lob = document.getElementById(lo + '-rows'); if (lob) lob.innerHTML = logRowsHtml(lo); }
