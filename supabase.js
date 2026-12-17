@@ -1967,7 +1967,7 @@
         if (!sid) throw new Error('School not found: ' + wanted[i]);
         if (ids.indexOf(sid) === -1) ids.push(sid);
       }
-      var row = { full_name: name || null, phone: phone, portal_contact: !!p.portalContact, portal_title: String(p.portalTitle || '').trim().slice(0, 80), role: role, status: p.status === 'Inactive' ? 'inactive' : 'active' };
+      var row = { full_name: name || null, phone: phone, role: role, status: p.status === 'Inactive' ? 'inactive' : 'active' };
       var write = p.id ? db().from('profiles').update(row).eq('id', p.id).select('id, email')
         : db().from('profiles').insert(Object.assign({ email: email }, row)).select('id, email');
       return write.then(function (res) {

@@ -3015,8 +3015,6 @@
         ALL_ROLES.map(function (r) { return '<option' + (r === v.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></div>' +
       (p ? '<div class="field"><label for="pm-status">Status</label><select id="pm-status" name="status"' + (p.me ? ' disabled' : '') + '>' +
         ['Active', 'Inactive'].map(function (s) { return '<option' + (s === v.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></div>' : '') +
-      '<div class="field full"><label class="checkline"><input type="checkbox" name="portalContact"' + (v.portalContact ? ' checked' : '') + '> Show on school portals as a College Products contact</label></div>' +
-      '<div class="field full"><label for="pm-ptitle">Title shown to schools <span class="muted" style="font-weight:400">(optional)</span></label><input id="pm-ptitle" name="portalTitle" maxlength="80" value="' + esc(v.portalTitle || '') + '" autocomplete="off" placeholder="For example: Partner Success"></div>' +
       '<div class="field full"><span class="legend-title" style="margin-bottom:4px">Schools</span>' +
       '<input type="search" id="pm-filter" placeholder="Filter schools" autocomplete="off" aria-label="Filter schools" style="margin-bottom:6px">' +
       '<div id="pm-schools" style="max-height:220px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 12px">' +
@@ -4796,7 +4794,7 @@
     if (form.id === 'person-form') {
       e.preventDefault();
       var pe = form.elements;
-      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), portalContact: pe.portalContact.checked, portalTitle: pe.portalTitle.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active',
+      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active',
         schools: Array.prototype.slice.call(form.querySelectorAll('input[name="schools"]:checked')).map(function (i) { return i.value; }) };
       var pbtn = form.querySelector('[type="submit"]');
       pbtn.disabled = true; pbtn.textContent = 'Saving...';
