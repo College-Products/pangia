@@ -783,12 +783,21 @@ function setupLogRowsSync() {
 /**
  * Gives each school's active Campus Managers (from Pangia, Users and Roles) edit access to that school's
  * CM Log, Collection Log and Delivery Log, and takes it away from Campus Managers who are no longer on that school.
- * Only people who are Campus Managers in Pangia are ever removed. The owner, our team and anyone shared by hand stay.
- * Sharing is silent: DriveApp sends no email. Pass true to only count what would change.
+ * Only people who are Campus Managers or School Admins in Pangia are ever removed. The owner, our team and anyone
+ * shared by hand stay.
+ *
+ * Never sends email: shares go through the Drive API with notification emails turned off. Needs the Drive API
+ * service (Services, +, Drive API, v3). Without it, nothing is shared.
+ * Never shares the same file with the same person twice: every share it tries is remembered (Script Property
+ * LA_<fileId>), so an email that isn't a Google account is tried once and then left alone.
+ * Pass true to only count what would change.
  */
 function syncLogAccess(previewOnly) {
   const ep = logsEndpoint_('log-edits');
   if (!ep) return 'Not set up yet: add SUPABASE_LOGS_URL and SUPABASE_LOGS_SECRET in Script Properties.';
+  if (typeof Drive === 'undefined' || !Drive.Permissions) {
+    return 'Log sharing is off: add the Drive API service first (Services, +, Drive API, v3, Add). Nothing was shared.';
+  }
   const dry = previewOnly === true;
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return 'Another log job is running. This run was skipped.';
@@ -803,56 +812,97 @@ function syncLogAccess(previewOnly) {
     const managed = {};
     (out.managed || []).forEach(e => { managed[String(e).toLowerCase()] = true; });
     const snap = (getSnapshot_().schools || []).filter(s => !ignoredLogSchool_(s.name));
-
-    // Skip the Drive work when nothing changed, but check every file at least every 6 hours (catches changes made by hand).
     const props = PropertiesService.getScriptProperties();
     const plan = snap.map(s => {
       const a = byKey[normalize_(s.name)];
       return [s.name, a ? a.emails : null, logFileId_(s.cmLogUrl), logFileId_(s.collectionLogUrl), logFileId_(s.deliveryLogUrl)];
     });
-    const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([plan, out.managed])));
-    const lastAt = Number(props.getProperty('LOGACCESS_AT') || 0);
-    if (!dry && hash === props.getProperty('LOGACCESS_HASH') && Date.now() - lastAt < 6 * 3600 * 1000) return 'Log sharing: no changes.';
 
     const mask = e => String(e).replace(/^(.).*?@/, '$1***@');
     const started = Date.now();
     const done = { files: 0, added: 0, removed: 0, failed: 0, cantAdd: [], unmatched: [], stoppedEarly: false };
     for (const p of plan) {
       if (Date.now() - started > 270000) { done.stoppedEarly = true; break; }
-      const want = p[1];
+      const want = (p[1] || []).map(e => String(e).toLowerCase());
       const ids = p.slice(2).filter((id, i, all) => id && all.indexOf(id) === i);
       if (!ids.length) continue;
-      if (!want) { done.unmatched.push(p[0]); continue; }
+      if (!p[1]) { done.unmatched.push(p[0]); continue; }
       for (const id of ids) {
         try {
-          const f = DriveApp.getFileById(id);
-          const owner = f.getOwner() ? String(f.getOwner().getEmail()).toLowerCase() : '';
-          const have = f.getEditors().map(u => String(u.getEmail()).toLowerCase());
+          const perms = (Drive.Permissions.list(id, { fields: 'permissions(id,emailAddress,role,type)', supportsAllDrives: true }).permissions || [])
+            .filter(x => x.type === 'user' && x.emailAddress);
+          const owner = (perms.filter(x => x.role === 'owner')[0] || {}).emailAddress || '';
+          const have = {};
+          perms.forEach(x => { if (x.role === 'writer' || x.role === 'owner') have[x.emailAddress.toLowerCase()] = x.id; });
+          const triedKey = 'LA_' + id;
+          let tried = [];
+          try { tried = JSON.parse(props.getProperty(triedKey) || '[]'); } catch (e) { tried = []; }
+          const name = DriveApp.getFileById(id).getName();
           done.files++;
-          want.filter(e => e !== owner && have.indexOf(e) === -1).forEach(e => {
-            try { if (!dry) f.addEditor(e); done.added++; console.log('Add ' + mask(e) + ' to ' + f.getName()); }
-            catch (err) { done.cantAdd.push(mask(e)); console.warn('Could not add ' + mask(e) + ' to ' + f.getName() + ': ' + err); }
+
+          // Add: wanted, not an editor yet, and never tried on this file before.
+          want.filter(e => e !== owner.toLowerCase() && !have[e] && tried.indexOf(e) === -1).forEach(e => {
+            if (dry) { done.added++; console.log('Would add ' + mask(e) + ' to ' + name); return; }
+            tried.push(e);
+            try {
+              Drive.Permissions.create({ role: 'writer', type: 'user', emailAddress: e }, id, { sendNotificationEmail: false, supportsAllDrives: true });
+              done.added++; console.log('Added ' + mask(e) + ' to ' + name);
+            } catch (err) {
+              done.cantAdd.push(mask(e)); console.warn('Could not add ' + mask(e) + ' to ' + name + ' (not a Google account?): ' + err);
+            }
           });
-          have.filter(e => managed[e] && want.indexOf(e) === -1 && e !== owner).forEach(e => {
-            if (!dry) f.removeEditor(e);
-            done.removed++; console.log('Remove ' + mask(e) + ' from ' + f.getName());
+
+          // Remove: Pangia people who are editors here but no longer on this school.
+          Object.keys(have).filter(e => managed[e] && want.indexOf(e) === -1 && e !== owner.toLowerCase()).forEach(e => {
+            if (!dry) Drive.Permissions.remove(id, have[e], { supportsAllDrives: true });
+            done.removed++; console.log((dry ? 'Would remove ' : 'Removed ') + mask(e) + ' from ' + name);
           });
+
+          // Forget people no longer wanted here, so they're shared again if they come back.
+          if (!dry) {
+            const keep = tried.filter(e => want.indexOf(e) !== -1);
+            if (keep.length) props.setProperty(triedKey, JSON.stringify(keep)); else props.deleteProperty(triedKey);
+          }
         } catch (err) {
           done.failed++;
           console.warn('Log sharing for ' + p[0] + ' failed on file ' + id + ': ' + err);
         }
       }
     }
-    if (!dry && !done.stoppedEarly && !done.failed) { props.setProperty('LOGACCESS_HASH', hash); props.setProperty('LOGACCESS_AT', String(Date.now())); }
     return (dry ? 'Preview only, nothing changed. ' : '') + 'Log sharing: ' + done.files + ' files checked, ' +
       done.added + (dry ? ' would be added, ' : ' added, ') + done.removed + (dry ? ' would be removed' : ' removed') +
       (done.failed ? ', ' + done.failed + ' files failed' : '') +
-      (done.cantAdd.length ? '. Could not add (no Google account?): ' + done.cantAdd.filter((x, i, a) => a.indexOf(x) === i).join(', ') : '') +
+      (done.cantAdd.length ? '. Could not add, not tried again (no Google account?): ' + done.cantAdd.filter((x, i, a) => a.indexOf(x) === i).join(', ') : '') +
       (done.unmatched.length ? '. Schools not found in Pangia: ' + done.unmatched.join(', ') : '') +
       (done.stoppedEarly ? '. Stopped at the time limit; the next run carries on.' : '') + '.';
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * One time, after switching to the no-email version: marks everyone who is already an editor, or was already
+ * shared by the old version, as done, so nobody is shared again. Run this before setupLogAccess.
+ */
+function markLogSharesDone() {
+  const ep = logsEndpoint_('log-edits');
+  if (!ep) return console.log('Not set up yet.');
+  const res = UrlFetchApp.fetch(ep.url, { method: 'post', contentType: 'application/json', headers: { 'x-pangia-secret': ep.secret },
+    muteHttpExceptions: true, payload: JSON.stringify({ action: 'access' }) });
+  const out = JSON.parse(res.getContentText() || '{}');
+  const byKey = {};
+  (out.schools || []).forEach(s => (s.keys || []).concat([normalize_(s.name)]).forEach(k => { if (k) byKey[k] = s; }));
+  const props = PropertiesService.getScriptProperties();
+  let n = 0;
+  (getSnapshot_().schools || []).filter(s => !ignoredLogSchool_(s.name)).forEach(s => {
+    const a = byKey[normalize_(s.name)];
+    if (!a || !a.emails.length) return;
+    [s.cmLogUrl, s.collectionLogUrl, s.deliveryLogUrl].map(logFileId_).filter(Boolean).forEach(id => {
+      props.setProperty('LA_' + id, JSON.stringify(a.emails.map(e => String(e).toLowerCase())));
+      n++;
+    });
+  });
+  console.log('Marked ' + n + ' log files as already shared. No one was shared or emailed.');
 }
 
 /** Run this first: shows what syncLogAccess would change, without changing anything. */
