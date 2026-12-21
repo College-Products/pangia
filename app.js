@@ -1618,18 +1618,19 @@
   /* School Admin home                                                */
   /* ---------------------------------------------------------------- */
 
+  // School portal tabs. Panels named here are filled by loadPortal once the data arrives.
+  var PORTAL_TABS = [['overview', 'Overview'], ['season', 'Deliveries and pickups'], ['programs', 'Programs'], ['invoices', 'Invoices'], ['messages', 'Messages'], ['info', 'School info']];
+
   function viewAdminHome() {
     var d = state.data;
     var s = d.schools[0];
     if (!s) return '<div class="empty">No school is assigned to your account yet. Ask your College Products contact to set this up.</div>';
-    return '<header class="schoolhead"><div class="who">' + brandMark(s.name) +
+    var head = '<header class="schoolhead"><div class="who">' + brandMark(s.name) +
       '<div style="display:flex;flex-direction:column;gap:8px"><span class="eyebrow">' + greeting() + ', ' + esc(firstName(d.user.name)) + '</span><h1 class="h1">' + esc(s.name) + '</h1>' +
-      '<div class="row" style="gap:8px"><span class="badge b-good">Partner school</span>' + s.products.map(function (p) { return '<span class="badge b-info">' + esc(p.label) + '</span>'; }).join('') + '</div></div></div></header>' +
-      (useDb() ? '<div id="portal-body" style="margin-bottom:20px"><div class="grid"><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div></div></div>' : '') +
-      (useDb() ? '<section class="card" style="margin-bottom:20px" aria-labelledby="msg-h"><div class="card-head"><h2 id="msg-h">Messages</h2><span class="hint">Your conversation with College Products</span></div>' + threadBox(s.name, 'school') + '</section>' : '') +
-      '<div class="row" style="align-items:flex-start;gap:20px">' +
+      '<div class="row" style="gap:8px"><span class="badge b-good">Partner school</span>' + s.products.map(function (p) { return '<span class="badge b-info">' + esc(p.label) + '</span>'; }).join('') + '</div></div></div></header>';
+    var info = '<div class="row" style="align-items:flex-start;gap:20px">' +
       '<section class="card" style="flex:2 1 520px;padding:28px" aria-labelledby="reg-h"><div class="card-head" style="align-items:flex-start;flex-wrap:wrap">' +
-      '<div style="display:flex;flex-direction:column;gap:6px"><h2 id="reg-h" style="font-family:var(--display);font-size:20px;font-weight:800">Registered information</h2>' +
+      '<div style="display:flex;flex-direction:column;gap:6px"><h2 id="reg-h" style="font-family:var(--display);font-size:20px;font-weight:600;letter-spacing:-0.02em">Registered information</h2>' +
       '<p class="sub small" style="max-width:520px">Keep this current. College Products uses it for deliveries, print materials and move-in planning.</p></div>' +
       '<span class="badge b-good">' + icon('check', 14, 2.4) + 'You can edit this</span></div>' + regForm(s.name, d.registered, true) + '</section>' +
       '<div class="stack" style="flex:1 1 300px">' +
@@ -1641,6 +1642,57 @@
       '<section class="card" style="gap:6px"><div class="card-head" style="margin-bottom:8px"><h2>Change history</h2><span class="hint">Every save is kept</span></div><div id="history">' + historyList(d.history) + '</div></section>' +
       '<section class="helpcard"><h2 style="font-size:16px">Need something changed?</h2><p>Contract or product questions go to your College Products manager.</p></section>' +
       '</div></div>';
+    // Without Supabase there is no portal data: the page stays as one view.
+    if (!useDb()) return head + info;
+    var cur = portalTabNow();
+    var skel = '<div class="grid"><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div><div class="skel" style="height:220px"></div></div>';
+    var panel = function (id, html) {
+      return '<div class="ptab-panel" role="tabpanel" id="ptp-' + id + '" aria-labelledby="ptt-' + id + '" tabindex="-1"' + (id === cur ? '' : ' hidden') + '>' + html + '</div>';
+    };
+    return head +
+      '<div class="ptabs" role="tablist" aria-label="Portal sections">' + PORTAL_TABS.map(function (t) {
+        var on = t[0] === cur;
+        return '<button type="button" role="tab" class="ptab" id="ptt-' + t[0] + '" aria-controls="ptp-' + t[0] + '" aria-selected="' + on + '" tabindex="' + (on ? 0 : -1) + '" data-action="portal-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
+      }).join('') + '</div>' +
+      '<div id="portal-body">' +
+      panel('overview', skel) + panel('season', skel) + panel('programs', skel) + panel('invoices', skel) +
+      panel('messages', '<section class="card" aria-labelledby="msg-h"><div class="card-head"><h2 id="msg-h">Messages</h2><span class="hint">Your conversation with College Products</span></div>' + threadBox(s.name, 'school') + '</section>') +
+      panel('info', info) + '</div>';
+  }
+
+  // The open tab is kept for this browser session, so a refresh comes back to it.
+  function portalTabNow() {
+    var t = '';
+    try { t = sessionStorage.getItem('pangia.portalTab') || ''; } catch (e) { /* private mode */ }
+    return PORTAL_TABS.some(function (x) { return x[0] === t; }) ? t : 'overview';
+  }
+
+  function portalTab(id, focus) {
+    var tab = document.getElementById('ptt-' + id);
+    if (!tab || tab.hidden) return;
+    PORTAL_TABS.forEach(function (x) {
+      var b = document.getElementById('ptt-' + x[0]), p = document.getElementById('ptp-' + x[0]);
+      var on = x[0] === id;
+      if (b) { b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
+      if (p) p.hidden = !on;
+    });
+    try { sessionStorage.setItem('pangia.portalTab', id); } catch (e) { /* private mode */ }
+    if (focus) tab.focus();
+  }
+
+  // Arrow keys, Home and End move between tabs.
+  function portalTabKeys(e) {
+    var t = e.target.closest && e.target.closest('.ptab');
+    if (!t) return;
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.ptab')).filter(function (b) { return !b.hidden; });
+    var i = tabs.indexOf(t), n = tabs.length, j = -1;
+    if (e.key === 'ArrowRight') j = (i + 1) % n;
+    else if (e.key === 'ArrowLeft') j = (i - 1 + n) % n;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = n - 1;
+    if (j < 0) return;
+    e.preventDefault();
+    portalTab(tabs[j].getAttribute('data-tab'), true);
   }
 
   /* ---------------------------------------------------------------- */
@@ -1652,25 +1704,33 @@
     var box = $('#portal-body');
     if (!s || !box) return;
     loadThreadInto(s.name, 'school');
+    var bar = document.querySelector('.ptabs');
+    if (bar && !bar._keys) { bar.addEventListener('keydown', portalTabKeys); bar._keys = true; }
     // A School Admin who is also the Campus Manager gets the full, editable logs in place of the read-only tables.
     var cmLogs = state.data.user.alsoCm ? PangiaDB.loadLogRows(s.name, false).then(null, function (err) { console.warn('Log rows failed', err.detail || err); return null; }) : Promise.resolve(null);
+    var fill = function (id, html) { var el = document.getElementById('ptp-' + id); if (el) el.innerHTML = html; };
     Promise.all([PangiaDB.portalData(s.name), cmLogs]).then(function (both) {
       var p = both[0];
       p.logRows = both[1];
       p.openTasks = s.openTasks;
-      var b = $('#portal-body');
-      if (b) b.innerHTML = portalCards(p);
+      var parts = portalCards(p);
+      ['overview', 'season', 'programs', 'invoices'].forEach(function (id) { fill(id, parts[id] || ''); });
+      // No invoices for this school: hide that tab, and leave it if it was open.
+      var inv = document.getElementById('ptt-invoices');
+      if (inv) inv.hidden = !parts.invoices;
+      if (!parts.invoices && portalTabNow() === 'invoices') portalTab('overview');
     }, function (err) {
-      var b = $('#portal-body');
-      if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
+      ['overview', 'season', 'programs', 'invoices'].forEach(function (id) { fill(id, '<div class="empty">' + esc(err.message) + '</div>'); });
     });
   }
 
-  // Scrolls to the card that holds the given heading id, and highlights it for a moment.
+  // Opens the tab that holds the given heading id, scrolls to its card and highlights it for a moment.
   function portalJump(target) {
     var h = document.getElementById(target);
     var card = h && (h.closest('.card') || h);
     if (!card) return;
+    var pane = card.closest('.ptab-panel');
+    if (pane && pane.hidden) portalTab(pane.id.replace(/^ptp-/, ''));
     card.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
     card.classList.add('flash');
     setTimeout(function () { card.classList.remove('flash'); }, 1600);
@@ -1797,10 +1857,14 @@
       }
     }
     state.portal = p;
-    // Main column: charts, season, stock, programs. Sidebar: people and the marketing kit.
-    return portalDashboard(p) + stock + '</div><div class="portal-pair">' + season + programsCard(p.programs, p.schoolId, false) + '</div>' + invoices +
-      '</div><div class="stack portal-side">' + kit + collegeCard(p.collegeContacts) + '</div></div>' + rentalsCard(p) +
-      (p.logRows ? '<div class="grid" style="margin-top:20px">' + schoolLogCards(state.data.schools[0], p.logRows) + '</div>' : portalLogCards(p.logs));
+    // One entry per portal tab. Overview: charts and units in the main column, the kit and our people beside them.
+    var logs = p.logRows ? '<div class="grid">' + schoolLogCards(state.data.schools[0], p.logRows) + '</div>' : portalLogCards(p.logs);
+    return {
+      overview: portalDashboard(p) + stock + '</div>' + rentalsCard(p) + '</div><div class="stack portal-side">' + kit + collegeCard(p.collegeContacts) + '</div></div>',
+      season: '<div class="stack">' + season + logs + '</div>',
+      programs: programsCard(p.programs, p.schoolId, false) || '<div class="empty">No programs to show yet.</div>',
+      invoices: invoices
+    };
   }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
@@ -1899,7 +1963,7 @@
 
   // Every active rental this season: orders only, no student details.
   function rentalsCard(p) {
-    return '<section class="card" style="margin-top:20px" aria-labelledby="pt-rent"><div class="card-head" style="flex-wrap:wrap;gap:10px"><div><h2 id="pt-rent">Active rentals</h2>' +
+    return '<section class="card" aria-labelledby="pt-rent"><div class="card-head" style="flex-wrap:wrap;gap:10px"><div><h2 id="pt-rent">Active rentals</h2>' +
       '<span class="small muted">' + fmtNum(p.rentals.length) + ' orders this season, newest first</span></div>' +
       '<div class="row" style="gap:8px"><input type="search" id="rent-q" placeholder="Search order or product" aria-label="Search rentals" value="' + esc(state.rentQ || '') + '" style="width:220px">' +
       '<button type="button" class="btn" data-action="rentals-csv"' + (p.rentals.length ? '' : ' disabled') + '>' + icon('file', 16, 2) + 'Download CSV</button></div></div>' +
@@ -2085,7 +2149,7 @@
   // School Admins: tasks and pickups without student details.
   function portalLogCards(lg) {
     if (!lg || (!(lg.cm || []).length && !(lg.collection || []).length)) return '';
-    return '<div class="grid" style="margin-top:20px">' +
+    return '<div class="grid">' +
       logTableCard('pl-cm', 'Campus Manager tasks', lg.cm || [], LOG_COLS.portalCm, { syncedAt: lg.syncedAt }) +
       logTableCard('pl-col', 'Pickups', lg.collection || [], LOG_COLS.portalCollection, { syncedAt: lg.syncedAt }) + '</div>';
   }
@@ -4484,6 +4548,7 @@
       return;
     }
     if (name === 'portal-jump' && el) return portalJump(el.getAttribute('data-target'));
+    if (name === 'portal-tab' && el) return portalTab(el.getAttribute('data-tab'));
     if (name === 'program-interest' && el) {
       el.disabled = true;
       PangiaDB.programInterest(el.getAttribute('data-school-id'), el.getAttribute('data-program')).then(function (list) {
