@@ -1047,9 +1047,17 @@
     if (!seen) showWelcome();
   }
 
+  // The school's name in its own color, lightened until it reads clearly on the welcome screen's dark blue.
+  function schoolGlow(name) {
+    var b = schoolBrand(name), c = b && b.accent && readableAccent(b.accent);
+    if (!c) return '<b class="welcome-school">' + esc(name) + '</b>';
+    for (var i = 0; i < 40 && contrastOf(c, '#072B48') < 5; i++) c = shadeHex(c, 1.08);
+    return '<b class="welcome-school" style="--glow:' + c + '">' + esc(name) + '</b>';
+  }
+
   function welcomeLine() {
     var r = role(), s = state.data.schools[0];
-    if (r === 'School Admin') return 'It\'s a pleasure to be working with you' + (s ? ' and everyone at ' + s.name : '') + '. Everything about your partnership with College Products now lives in one place.';
+    if (r === 'School Admin') return 'It\'s a pleasure to be working with you' + (s ? ' and everyone at ' + schoolGlow(s.name) : '') + '. Everything about your partnership with College Products now lives in one place.';
     if (r === 'Campus Manager') return 'It\'s a pleasure to have you on the team. Your schools, tasks and pickups now live in one place.';
     return 'It\'s a pleasure to be building this with you. Every school, contract and order now lives in one place.';
   }
@@ -1063,7 +1071,7 @@
       '<svg class="welcome-mark" width="64" height="64" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#054D80"/><path d="M26.83 10.12A12 12 0 1 1 20.11 5.41" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="23.88" cy="7.17" r="2.2" fill="#80BC41"/><g transform="translate(17 16.4) scale(.82) translate(-17.25 -16.65)" fill="none" stroke="#fff" stroke-width="2.56" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 11.2 9.6 18.7h6.6M14.7 11.2v10.9"/><path d="M18.6 14.1a3 3 0 0 1 6 0c0 2.9-6 4.9-6 8h6.3"/></g><path d="M11.4 24.3c1.9.8 3.8.8 5.6 0s3.8-.8 5.6 0" fill="none" stroke="#80BC41" stroke-width="1.9" stroke-linecap="round"/></svg>' +
       (name ? '<span class="welcome-hi">Hi ' + esc(name) + ',</span>' : '') +
       '<h1 id="welcome-h" class="welcome-h">Welcome to Pangia.</h1>' +
-      '<p class="welcome-p">' + esc(welcomeLine()) + '</p>' +
+      '<p class="welcome-p">' + welcomeLine() + '</p>' +
       '<button type="button" class="btn primary welcome-go" data-action="welcome-enter">Enter Pangia' + icon('chev', 16, 2.2) + '</button>' +
       '</div></div>');
     setTimeout(function () { var b = $('.welcome-go'); if (b) b.focus({ preventScroll: true }); }, 1900);
