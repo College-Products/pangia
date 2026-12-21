@@ -1889,7 +1889,7 @@
       (p.logs && (p.logs.collection || []).length
         ? kpi('Open pickups', fmtNum(p.logs.collection.filter(function (r) { return LOG_OPEN.test(r.status || ''); }).length), 'of ' + fmtNum(p.logs.collection.length) + ' on your Collection Log', p.logRows ? 'lg-col-h' : 'pl-col-h')
         : kpi('Pickups left', spr && spr.orders ? fmtNum(spr.orders - spr.done) : '0', spr && spr.orders ? 'of ' + fmtNum(spr.orders) + ' spring pickups' : 'None scheduled', 'pt-season')) +
-      kpi(next ? 'Days to ' + next[1] : 'Next date', next ? fmtNum(days) : 'Not set', next ? fmtYmd(next[0]) : 'Add move-in and move-out dates below', next ? 'pt-season' : 'reg-h') + '</div>';
+      kpi(next ? 'Days to ' + next[1] : 'Next date', next ? fmtNum(days) : 'Not set', next ? fmtYmd(next[0]) : 'Add move-in and move-out dates on the School info tab', next ? 'pt-season' : 'reg-h') + '</div>';
 
     // Rentals per month: this season against last season.
     var mo = p.monthly || {}, a = mo.this || [], b = mo.last || [];
@@ -1967,7 +1967,7 @@
       '<span class="small muted">' + fmtNum(p.rentals.length) + ' orders this season, newest first</span></div>' +
       '<div class="row" style="gap:8px"><input type="search" id="rent-q" placeholder="Search order or product" aria-label="Search rentals" value="' + esc(state.rentQ || '') + '" style="width:220px">' +
       '<button type="button" class="btn" data-action="rentals-csv"' + (p.rentals.length ? '' : ' disabled') + '>' + icon('file', 16, 2) + 'Download CSV</button></div></div>' +
-      '<div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr><th>Order</th><th>Placed</th><th>Items</th><th>Term</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
+      '<div class="scroll"><table><thead><tr><th>Order</th><th>Placed</th><th>Items</th><th>Term</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
   }
 
   /* ---------------------------------------------------------------- */
