@@ -4586,7 +4586,7 @@
       items.push({ group: 'Actions', tag: icon('refresh', 16), label: 'Refresh the directory', sub: 'Re-read logs, inventory and contracts', action: 'refresh', raw: true });
     }
     items.push({ group: 'Actions', tag: icon(isDark() ? 'sun' : 'moon', 16), label: isDark() ? 'Switch to light mode' : 'Switch to dark mode', sub: 'Appearance', action: 'theme', raw: true });
-    items.push({ group: 'Actions', tag: icon('spark', 16), label: 'Take the tour', sub: 'A quick look at how Pangia works', action: 'tour', raw: true });
+    items.push({ group: 'Actions', tag: icon('spark', 16), label: 'Take the tour', sub: 'See the welcome and a quick look at how Pangia works', action: 'tour', raw: true });
     items.push({ group: 'Actions', tag: icon('logout', 16), label: 'Sign out', sub: state.data.user.email, action: 'signout', raw: true });
     return items;
   }
@@ -4684,7 +4684,7 @@
     if (name === 'portal-jump' && el) return portalJump(el.getAttribute('data-target'));
     if (name === 'portal-tab' && el) return portalTab(el.getAttribute('data-tab'));
     if (name === 'welcome-enter') return enterPangia();
-    if (name === 'tour') return startTour();
+    if (name === 'tour') { closePalette(); return showWelcome(); }
     if (name === 'tour-next') return tourMove(1);
     if (name === 'tour-back') return tourMove(-1);
     if (name === 'tour-end') return endTour();
