@@ -5319,8 +5319,83 @@
   /* Start                                                            */
   /* ---------------------------------------------------------------- */
 
+
+  /* ---------------------------------------------------------------- */
+  /* Button feel: a magnetic pull, and a fill that says what it does  */
+  /* ---------------------------------------------------------------- */
+
+  // Red for stepping back or removing, green for saving or saying yes. Read from each button's own words.
+  var FX_BAD = /^(delete|remove|cancel|discard|reset|undo|stop|turn off|sign out|deactivate|revoke|clear|archive|reject|skip)\b/i;
+  var FX_GOOD = /^(save|add|send|confirm|approve|mark (ready|paid|collected|done|picked|filed)|i'?m interested|enter pangia|start using|complete|activate|prepare|file|done|yes|create|upload|publish|restore|apply)\b/i;
+
+  function tagButtons(root) {
+    (root || document).querySelectorAll('.btn:not([data-fx])').forEach(function (b) {
+      var t = (b.textContent || '').trim();
+      b.setAttribute('data-fx', FX_BAD.test(t) ? 'bad' : FX_GOOD.test(t) ? 'good' : 'none');
+    });
+  }
+
+  function initButtonFx() {
+    tagButtons(document);
+    var queued = false;
+    new MutationObserver(function () {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(function () { queued = false; tagButtons(document); });
+    }).observe(document.body, { childList: true, subtree: true });
+
+    // The fill grows from where the pointer came in.
+    document.addEventListener('pointerover', function (e) {
+      var b = e.target.closest && e.target.closest('.btn[data-fx="bad"], .btn[data-fx="good"]');
+      if (!b || b.contains(e.relatedTarget)) return;
+      var r = b.getBoundingClientRect();
+      b.style.setProperty('--fx-x', (e.clientX - r.left) + 'px');
+      b.style.setProperty('--fx-y', (e.clientY - r.top) + 'px');
+    });
+
+    // Magnetic pull: only with a mouse, and never when someone asked for less motion.
+    if (!window.matchMedia('(pointer: fine)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var MAG = '.btn:not([disabled]), .iconbtn';
+    var REACH = 28, PULL = 0.28, MAX = 7;
+    var held = null, frame = 0, px = 0, py = 0;
+    var release = function (b) { b.style.removeProperty('--mx'); b.style.removeProperty('--my'); b.classList.remove('mag-on'); };
+    document.addEventListener('pointermove', function (e) {
+      if (e.pointerType !== 'mouse') return;
+      px = e.clientX; py = e.clientY;
+      if (frame) return;
+      frame = requestAnimationFrame(function () {
+        frame = 0;
+        // The button under the pointer, or one within reach of it, pulls toward the pointer.
+        var near = null, best = REACH;
+        var under = document.elementFromPoint(px, py);
+        var hit = under && under.closest && under.closest(MAG);
+        if (hit) near = hit;
+        else {
+          document.querySelectorAll('.btn.primary:not([disabled]), .btn[data-fx="good"]:not([disabled]), .btn[data-fx="bad"]:not([disabled]), .iconbtn').forEach(function (b) {
+            var r = b.getBoundingClientRect();
+            if (!r.width) return;
+            var dx = Math.max(r.left - px, 0, px - r.right), dy = Math.max(r.top - py, 0, py - r.bottom);
+            var d = Math.sqrt(dx * dx + dy * dy);
+            if (d < best) { best = d; near = b; }
+          });
+        }
+        if (held && held !== near) release(held);
+        held = near;
+        if (!near) return;
+        var r = near.getBoundingClientRect();
+        var mx = Math.max(-MAX, Math.min(MAX, (px - (r.left + r.width / 2)) * PULL));
+        var my = Math.max(-MAX, Math.min(MAX, (py - (r.top + r.height / 2)) * PULL));
+        near.classList.add('mag-on');
+        near.style.setProperty('--mx', mx.toFixed(1) + 'px');
+        near.style.setProperty('--my', my.toFixed(1) + 'px');
+      });
+    }, { passive: true });
+    document.addEventListener('pointerleave', function () { if (held) { release(held); held = null; } });
+    window.addEventListener('blur', function () { if (held) { release(held); held = null; } });
+  }
   function start() {
     if ($('#splash')) showSplash();
+    initButtonFx();
     if (!CFG.API_URL || !/^https:\/\//.test(CFG.API_URL)) { renderSetupNeeded(); return; }
     var saved = null;
     try { saved = sessionStorage.getItem('pangia_token'); } catch (e) { /* ignore */ }

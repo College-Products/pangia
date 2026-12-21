@@ -693,3 +693,24 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
 .tour-skip { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
 .tour-skip:hover { color: var(--ink); text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .welcome-in > * { opacity: 1; animation: none; } .welcome, .tour-ring, .tour { transition: none; } }
+/* Button feel. Magnetic: buttons lean toward the pointer, then spring back. */
+.btn, .iconbtn { --mx: 0px; --my: 0px; --press: 1; transform: translate(var(--mx), var(--my)) scale(var(--press)); transition: background .2s ease, border-color .2s ease, box-shadow .2s ease, color .25s ease, transform .5s cubic-bezier(.2, .9, .25, 1.25); will-change: transform; }
+.btn.mag-on, .iconbtn.mag-on { transition: background .2s ease, border-color .2s ease, box-shadow .2s ease, color .25s ease, transform .18s cubic-bezier(.2, .7, .2, 1); }
+.btn:active, .iconbtn:active { --press: .96; transform: translate(var(--mx), var(--my)) scale(var(--press)); }
+.btn.primary.mag-on, .btn[data-fx="good"].mag-on, .btn[data-fx="bad"].mag-on { box-shadow: 0 8px 22px -8px rgba(5, 40, 70, .45); }
+
+/* Fills: red for cancel, delete and undo; green for save, add, send and yes. The color spreads from where the pointer came in. */
+.btn[data-fx="bad"], .btn[data-fx="good"] { position: relative; isolation: isolate; overflow: hidden; }
+.btn[data-fx="bad"] { --fx-c: #D9383A; }
+.btn[data-fx="good"] { --fx-c: #2E8B3E; }
+[data-theme="dark"] .btn[data-fx="bad"] { --fx-c: #E5484D; }
+[data-theme="dark"] .btn[data-fx="good"] { --fx-c: #3A9A4A; }
+.btn[data-fx="bad"]::before, .btn[data-fx="good"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--fx-c); clip-path: circle(0% at var(--fx-x, 50%) var(--fx-y, 50%)); transition: clip-path .55s cubic-bezier(.2, .7, .2, 1); pointer-events: none; }
+.btn[data-fx="bad"]:not([disabled]):is(:hover, :focus-visible), .btn[data-fx="good"]:not([disabled]):is(:hover, :focus-visible) { color: #FFFFFF; border-color: var(--fx-c); background: var(--surface); }
+.btn.primary[data-fx]:not([disabled]):is(:hover, :focus-visible) { background: var(--accent); }
+.btn[data-fx="bad"]:not([disabled]):is(:hover, :focus-visible)::before, .btn[data-fx="good"]:not([disabled]):is(:hover, :focus-visible)::before { clip-path: circle(150% at var(--fx-x, 50%) var(--fx-y, 50%)); }
+.hero .btn[data-fx]:is(:hover, :focus-visible), .banner .btn[data-fx]:is(:hover, :focus-visible) { background: #FFFFFF; }
+@media (prefers-reduced-motion: reduce) {
+  .btn, .iconbtn { transform: none !important; }
+  .btn[data-fx]::before { transition: none; }
+}
