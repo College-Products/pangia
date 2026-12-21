@@ -714,3 +714,9 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
   .btn, .iconbtn { transform: none !important; }
   .btn[data-fx]::before { transition: none; }
 }
+.tour-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tour-dots { display: inline-flex; gap: 4px; }
+.tour-dots i { width: 6px; height: 6px; border-radius: 999px; background: var(--border-strong); transition: width .3s var(--ease), background .3s ease; }
+.tour-dots i.done { background: var(--brand, var(--accent)); opacity: .45; }
+.tour-dots i.on { width: 18px; background: var(--brand, var(--accent)); }
+.tour.moving h2, .tour.moving p { animation: fadein .35s var(--ease); }

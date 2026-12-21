@@ -1077,15 +1077,21 @@
     setTimeout(function () { if (w.parentNode) w.parentNode.removeChild(w); startTour(); }, 650);
   }
 
-  // Tour stops for each role. A stop whose target isn't on the page is skipped.
+  // Tour stops for each role. A stop with a tab opens that portal tab first. card: ring the whole card around a heading.
+  // Stops whose target isn't on the page (or whose tab is hidden) are left out, so the count is always right.
   function tourSteps() {
     var r = role();
     var steps = [];
     if (r === 'School Admin') {
-      steps.push({ el: '.ptabs', title: 'Your school, in six tabs', body: 'Overview has your rentals and stock. The other tabs cover deliveries and pickups, programs, invoices, messages and your school\'s details.' });
-      steps.push({ el: '.kpis', title: 'Your numbers at a glance', body: 'Click any number to jump straight to its details.' });
-      steps.push({ el: '#ptt-messages', title: 'Talk to our team', body: 'Send us a message any time. We get an email and reply right here.' });
-      steps.push({ el: '#ptt-info', title: 'Keep your details current', body: 'Your move-in dates, contacts and registered information live here. We use them to plan deliveries and print materials.' });
+      var tabs = Array.prototype.filter.call(document.querySelectorAll('.ptab'), function (b) { return !b.hidden; }).length;
+      steps.push({ tab: 'overview', el: '.ptabs', title: 'Your school, in ' + tabs + ' tabs', body: 'We\'ll open each one so you can see what\'s inside. You can also click any tab yourself at any time.' });
+      steps.push({ tab: 'overview', el: '#ptp-overview .kpis', title: 'Overview: your numbers', body: 'Active rentals, open Campus Manager tasks, pickups and your next key date. Click any number to jump straight to its details.' });
+      steps.push({ tab: 'overview', el: '#pt-trend', card: true, title: 'Rentals over time', body: 'This season\'s orders month by month, next to last season\'s, so you can see how this year compares.' });
+      steps.push({ tab: 'season', el: '#pt-season', card: true, title: 'Deliveries and pickups', body: 'How move-in deliveries and pickups are going, with your Campus Manager\'s tasks and the pickup list below.' });
+      steps.push({ tab: 'programs', el: '#ptp-programs .card', title: 'Programs', body: 'What your school runs with us, and what else we offer. Click Learn more on any program, or I\'m interested and we\'ll reach out.' });
+      steps.push({ tab: 'invoices', el: '#pt-inv', card: true, title: 'Invoices', body: 'Every invoice we\'ve sent, with what\'s paid and what\'s due.' });
+      steps.push({ tab: 'messages', el: '#ptp-messages #msg-h', card: true, title: 'Messages', body: 'Write to our team here any time. We get an email and reply right in this thread.' });
+      steps.push({ tab: 'info', el: '#ptp-info #reg-h', card: true, title: 'School info', body: 'Your move-in and move-out dates, address and contacts. We use them to plan deliveries and print materials, so please keep them current.' });
     } else if (r === 'Campus Manager') {
       steps.push({ el: '.side .nav', title: 'Everything is in the sidebar', body: 'Your schools, logs and apps are all one click away.' });
       steps.push({ el: '.nav a[href="#/logs/cm"]', title: 'Your CM Log', body: 'Open tasks for your schools. Change a status or add a note, and it saves back to the Google Sheet.' });
@@ -1095,9 +1101,18 @@
       steps.push({ el: '.todo', title: 'What needs you today', body: 'Contracts ending, stock running low, invoices overdue. Click any item to open it.' });
       steps.push({ el: '.kpis', title: 'The business at a glance', body: 'Each number shows its trend over the last few weeks.' });
     }
-    steps.push({ el: '.searchbtn', title: 'Find anything', body: 'Press Ctrl K to search for any school, person, product or log. You can replay this tour from there too: just type "tour".' });
+    steps.push({ el: '.searchbtn', title: 'Find anything', body: 'Press Ctrl K to search for any school, person, product or log. To see this tour again, type "tour" there.' });
     steps.push({ el: '[data-action="theme"]', title: 'Light or dark', body: 'Pick the look you like. Pangia remembers it.' });
-    return steps.filter(function (s) { var t = document.querySelector(s.el); return t && t.getClientRects().length; });
+    return steps.filter(function (s) {
+      if (s.tab) { var b = document.getElementById('ptt-' + s.tab); if (!b || b.hidden) return false; return !!document.querySelector(s.el); }
+      var t = document.querySelector(s.el);
+      return t && t.getClientRects().length;
+    });
+  }
+
+  function tourTarget(s) {
+    var t = s && document.querySelector(s.el);
+    return t && s.card ? (t.closest('.card') || t) : t;
   }
 
   function startTour() {
@@ -1119,33 +1134,42 @@
     var t = state.tour, box = $('#tour');
     if (!t || !box) return;
     var s = t.steps[t.i], last = t.i === t.steps.length - 1;
-    box.innerHTML = '<div class="tour-step">' + (t.i + 1) + ' of ' + t.steps.length + '</div>' +
+    if (s.tab) portalTab(s.tab);
+    var dots = t.steps.map(function (x, i) { return '<i class="' + (i === t.i ? 'on' : i < t.i ? 'done' : '') + '"></i>'; }).join('');
+    box.innerHTML = '<div class="tour-top"><span class="tour-step">Step ' + (t.i + 1) + ' of ' + t.steps.length + '</span><span class="tour-dots" aria-hidden="true">' + dots + '</span></div>' +
       '<h2 id="tour-h">' + esc(s.title) + '</h2><p id="tour-b">' + esc(s.body) + '</p>' +
       '<div class="tour-foot"><button type="button" class="tour-skip" data-action="tour-end">' + (last ? 'Close' : 'Skip tour') + '</button><div class="row" style="gap:6px">' +
       (t.i ? '<button type="button" class="btn sm" data-action="tour-back">Back</button>' : '') +
       '<button type="button" class="btn sm primary" data-action="' + (last ? 'tour-end' : 'tour-next') + '">' + (last ? 'Start using Pangia' : 'Next') + '</button></div></div>';
-    var target = document.querySelector(s.el);
-    if (target) target.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    box.classList.remove('moving'); void box.offsetWidth; box.classList.add('moving');
+    var target = tourTarget(s);
+    if (target) {
+      var tall = target.getBoundingClientRect().height > window.innerHeight * 0.55;
+      target.scrollIntoView({ block: tall ? 'start' : 'center', behavior: 'auto' });
+    }
     placeTour();
     var go = box.querySelector('.btn.primary');
     if (go) go.focus({ preventScroll: true });
   }
 
-  // Rings the target and sets the card beside it: below if there's room, else above, else to the right.
+  // Rings the target and sets the card beside it: below, above, right or left, whichever fits. Tall targets keep the card in view.
   function placeTour() {
     var t = state.tour, box = $('#tour'), ring = $('#tour-ring');
     if (!t || !box || !ring) return;
-    var target = document.querySelector(t.steps[t.i].el);
+    var target = tourTarget(t.steps[t.i]);
     if (!target) return;
     var r = target.getBoundingClientRect(), pad = 6, vw = window.innerWidth, vh = window.innerHeight;
     ring.style.left = (r.left - pad) + 'px'; ring.style.top = (r.top - pad) + 'px';
     ring.style.width = (r.width + pad * 2) + 'px'; ring.style.height = (r.height + pad * 2) + 'px';
-    var bw = box.offsetWidth, bh = box.offsetHeight, gap = 14, x, y;
-    if (r.bottom + gap + bh < vh) { y = r.bottom + gap; x = r.left; }
-    else if (r.top - gap - bh > 0) { y = r.top - gap - bh; x = r.left; }
-    else { y = Math.max(16, Math.min(r.top, vh - bh - 16)); x = r.right + gap; }
-    if (x + bw > vw - 16) x = vw - bw - 16;
-    box.style.left = Math.max(16, x) + 'px'; box.style.top = Math.max(16, y) + 'px';
+    var bw = box.offsetWidth, bh = box.offsetHeight, gap = 16, m = 16, x, y;
+    if (r.bottom + gap + bh < vh - m) { y = r.bottom + gap; x = r.left; }
+    else if (r.top - gap - bh > m) { y = r.top - gap - bh; x = r.left; }
+    else if (r.right + gap + bw < vw - m) { x = r.right + gap; y = r.top; }
+    else if (r.left - gap - bw > m) { x = r.left - gap - bw; y = r.top; }
+    else { x = r.right - bw - 24; y = vh - bh - 24; }
+    x = Math.max(m, Math.min(x, vw - bw - m));
+    y = Math.max(m, Math.min(y, vh - bh - m));
+    box.style.left = x + 'px'; box.style.top = y + 'px';
   }
 
   function tourMove(d) {
@@ -1158,6 +1182,7 @@
   function endTour() {
     var t = state.tour;
     state.tour = null;
+    if (role() === 'School Admin' && document.getElementById('ptt-overview')) portalTab('overview');
     ['#tour', '#tour-ring'].forEach(function (sel) { var el = $(sel); if (el) el.parentNode.removeChild(el); });
     window.removeEventListener('resize', placeTour);
     window.removeEventListener('scroll', placeTour, true);
