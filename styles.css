@@ -665,3 +665,31 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
 .ptab-panel:focus { outline: none; }
 #portal-body .card { scroll-margin-top: 130px; }
 @media (max-width: 860px) { .ptabs { top: 0; position: static; } .ptab { padding: 10px 11px; } }
+/* First-visit welcome: a calm screen over the page while it loads, then a soft fade into it. */
+.welcome { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 32px; color: #FFFFFF;
+  background: radial-gradient(110% 90% at 0% 0%, #0A5A94 0%, transparent 60%), radial-gradient(80% 80% at 100% 100%, rgba(128, 188, 65, .2) 0%, transparent 55%), #072B48;
+  transition: opacity .6s var(--ease), transform .6s var(--ease), filter .6s var(--ease); }
+.welcome.out { opacity: 0; transform: scale(1.03); filter: blur(6px); pointer-events: none; }
+.welcome-in { max-width: 600px; display: flex; flex-direction: column; align-items: flex-start; gap: 18px; }
+.welcome-in > * { opacity: 0; animation: wl-rise .8s var(--ease) forwards; }
+.welcome-mark { border-radius: 18px; box-shadow: 0 18px 50px rgba(0, 0, 0, .35); animation-delay: .1s; }
+.welcome-hi { font-size: 17px; color: rgba(214, 228, 240, .82); animation-delay: .35s; }
+.welcome-h { font-family: var(--display); font-size: clamp(40px, 2rem + 3vw, 72px); line-height: 1; font-weight: 600; letter-spacing: -0.045em; margin-top: -8px; animation-delay: .5s; }
+.welcome-p { margin: 0; font-size: clamp(16px, 1rem + .3vw, 19px); line-height: 1.6; color: rgba(230, 238, 246, .86); max-width: 52ch; text-wrap: pretty; animation-delay: .9s; }
+.btn.welcome-go { margin-top: 10px; height: 48px; padding: 0 22px; border-radius: 12px; font-size: 15px; background: #FFFFFF; color: #072B48; box-shadow: 0 10px 30px -8px rgba(0, 0, 0, .45); animation-delay: 1.7s; }
+.btn.welcome-go:hover { background: #EAF2F9; }
+.btn.welcome-go svg { transition: transform .2s var(--ease); }
+.btn.welcome-go:hover svg { transform: translateX(3px); }
+@keyframes wl-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* Guided tour: a ring around the feature and a small card beside it. */
+.tour-ring { position: fixed; z-index: 90; border-radius: 14px; pointer-events: none; box-shadow: 0 0 0 2px var(--brand, var(--accent)), 0 0 0 9999px rgba(6, 14, 24, .5); transition: left .35s var(--ease), top .35s var(--ease), width .35s var(--ease), height .35s var(--ease); }
+.tour { position: fixed; z-index: 91; width: min(340px, calc(100vw - 32px)); background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 14px; padding: 18px 18px 14px; box-shadow: 0 24px 60px -12px rgba(0, 0, 0, .45); display: flex; flex-direction: column; gap: 8px; transition: left .35s var(--ease), top .35s var(--ease); animation: fadein .3s var(--ease); }
+.tour h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.015em; }
+.tour p { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--muted); }
+.tour-step { font-size: 12px; font-weight: 500; color: var(--brand, var(--accent)); }
+[data-theme="dark"] .tour-step { color: var(--chip-ink); }
+.tour-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.tour-skip { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.tour-skip:hover { color: var(--ink); text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) { .welcome-in > * { opacity: 1; animation: none; } .welcome, .tour-ring, .tour { transition: none; } }

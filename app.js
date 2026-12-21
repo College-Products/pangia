@@ -1026,10 +1026,143 @@
     if (route.name === 'team') loadTeamPage();
     if (route.name === 'messages') loadMessagesPage(route.school);
     if (route.name === 'home' && r === 'School Admin' && useDb()) loadPortal();
+    maybeWelcome();
     if (route.name === 'inventory') loadInventory(true).then(paintInventory).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#inv-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
     if (route.name === 'finance') loadFinance(true).then(paintFinance).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#fin-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
   }
 
+
+  /* ---------------------------------------------------------------- */
+  /* First visit: a welcome screen, then a short guided tour          */
+  /* ---------------------------------------------------------------- */
+
+  function welcomeKey() { return 'pangia_welcomed_' + (state.data ? state.data.user.email : ''); }
+
+  // Shown once per person on this browser, over the first page while it loads behind it.
+  function maybeWelcome() {
+    if (state.welcomeChecked || !state.data) return;
+    state.welcomeChecked = true;
+    var seen = false;
+    try { seen = !!localStorage.getItem(welcomeKey()); } catch (e) { seen = true; }
+    if (!seen) showWelcome();
+  }
+
+  function welcomeLine() {
+    var r = role(), s = state.data.schools[0];
+    if (r === 'School Admin') return 'It\'s a pleasure to be working with you' + (s ? ' and everyone at ' + s.name : '') + '. Everything about your partnership with College Products now lives in one place.';
+    if (r === 'Campus Manager') return 'It\'s a pleasure to have you on the team. Your schools, tasks and pickups now live in one place.';
+    return 'It\'s a pleasure to be building this with you. Every school, contract and order now lives in one place.';
+  }
+
+  function showWelcome() {
+    if ($('#welcome')) return;
+    var name = firstName(state.data.user.name);
+    document.body.insertAdjacentHTML('beforeend',
+      '<div class="welcome" id="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-h">' +
+      '<div class="welcome-in">' +
+      '<svg class="welcome-mark" width="64" height="64" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#054D80"/><path d="M26.83 10.12A12 12 0 1 1 20.11 5.41" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="23.88" cy="7.17" r="2.2" fill="#80BC41"/><g transform="translate(17 16.4) scale(.82) translate(-17.25 -16.65)" fill="none" stroke="#fff" stroke-width="2.56" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 11.2 9.6 18.7h6.6M14.7 11.2v10.9"/><path d="M18.6 14.1a3 3 0 0 1 6 0c0 2.9-6 4.9-6 8h6.3"/></g><path d="M11.4 24.3c1.9.8 3.8.8 5.6 0s3.8-.8 5.6 0" fill="none" stroke="#80BC41" stroke-width="1.9" stroke-linecap="round"/></svg>' +
+      (name ? '<span class="welcome-hi">Hi ' + esc(name) + ',</span>' : '') +
+      '<h1 id="welcome-h" class="welcome-h">Welcome to Pangia.</h1>' +
+      '<p class="welcome-p">' + esc(welcomeLine()) + '</p>' +
+      '<button type="button" class="btn primary welcome-go" data-action="welcome-enter">Enter Pangia' + icon('chev', 16, 2.2) + '</button>' +
+      '</div></div>');
+    setTimeout(function () { var b = $('.welcome-go'); if (b) b.focus({ preventScroll: true }); }, 1900);
+  }
+
+  function enterPangia() {
+    var w = $('#welcome');
+    try { localStorage.setItem(welcomeKey(), String(Date.now())); } catch (e) { /* private mode */ }
+    if (!w) return startTour();
+    w.classList.add('out');
+    setTimeout(function () { if (w.parentNode) w.parentNode.removeChild(w); startTour(); }, 650);
+  }
+
+  // Tour stops for each role. A stop whose target isn't on the page is skipped.
+  function tourSteps() {
+    var r = role();
+    var steps = [];
+    if (r === 'School Admin') {
+      steps.push({ el: '.ptabs', title: 'Your school, in six tabs', body: 'Overview has your rentals and stock. The other tabs cover deliveries and pickups, programs, invoices, messages and your school\'s details.' });
+      steps.push({ el: '.kpis', title: 'Your numbers at a glance', body: 'Click any number to jump straight to its details.' });
+      steps.push({ el: '#ptt-messages', title: 'Talk to our team', body: 'Send us a message any time. We get an email and reply right here.' });
+      steps.push({ el: '#ptt-info', title: 'Keep your details current', body: 'Your move-in dates, contacts and registered information live here. We use them to plan deliveries and print materials.' });
+    } else if (r === 'Campus Manager') {
+      steps.push({ el: '.side .nav', title: 'Everything is in the sidebar', body: 'Your schools, logs and apps are all one click away.' });
+      steps.push({ el: '.nav a[href="#/logs/cm"]', title: 'Your CM Log', body: 'Open tasks for your schools. Change a status or add a note, and it saves back to the Google Sheet.' });
+      steps.push({ el: '.nav a[href="#/logs/collection"]', title: 'Pickups', body: 'Track every pickup on the Collection Log as you work through them.' });
+    } else {
+      steps.push({ el: '.side .nav', title: 'Everything is in the sidebar', body: 'Schools, messages, contracts, inventory and finance, grouped the way you work.' });
+      steps.push({ el: '.todo', title: 'What needs you today', body: 'Contracts ending, stock running low, invoices overdue. Click any item to open it.' });
+      steps.push({ el: '.kpis', title: 'The business at a glance', body: 'Each number shows its trend over the last few weeks.' });
+    }
+    steps.push({ el: '.searchbtn', title: 'Find anything', body: 'Press Ctrl K to search for any school, person, product or log. You can replay this tour from there too: just type "tour".' });
+    steps.push({ el: '[data-action="theme"]', title: 'Light or dark', body: 'Pick the look you like. Pangia remembers it.' });
+    return steps.filter(function (s) { var t = document.querySelector(s.el); return t && t.getClientRects().length; });
+  }
+
+  function startTour() {
+    closePalette();
+    closeModal();
+    var steps = tourSteps();
+    if (!steps.length) return;
+    state.tour = { steps: steps, i: 0, back: document.activeElement };
+    if (!$('#tour')) {
+      document.body.insertAdjacentHTML('beforeend', '<div class="tour-ring" id="tour-ring" aria-hidden="true"></div>' +
+        '<div class="tour" id="tour" role="dialog" aria-modal="false" aria-labelledby="tour-h" aria-describedby="tour-b"></div>');
+      window.addEventListener('resize', placeTour);
+      window.addEventListener('scroll', placeTour, true);
+    }
+    paintTour();
+  }
+
+  function paintTour() {
+    var t = state.tour, box = $('#tour');
+    if (!t || !box) return;
+    var s = t.steps[t.i], last = t.i === t.steps.length - 1;
+    box.innerHTML = '<div class="tour-step">' + (t.i + 1) + ' of ' + t.steps.length + '</div>' +
+      '<h2 id="tour-h">' + esc(s.title) + '</h2><p id="tour-b">' + esc(s.body) + '</p>' +
+      '<div class="tour-foot"><button type="button" class="tour-skip" data-action="tour-end">' + (last ? 'Close' : 'Skip tour') + '</button><div class="row" style="gap:6px">' +
+      (t.i ? '<button type="button" class="btn sm" data-action="tour-back">Back</button>' : '') +
+      '<button type="button" class="btn sm primary" data-action="' + (last ? 'tour-end' : 'tour-next') + '">' + (last ? 'Start using Pangia' : 'Next') + '</button></div></div>';
+    var target = document.querySelector(s.el);
+    if (target) target.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    placeTour();
+    var go = box.querySelector('.btn.primary');
+    if (go) go.focus({ preventScroll: true });
+  }
+
+  // Rings the target and sets the card beside it: below if there's room, else above, else to the right.
+  function placeTour() {
+    var t = state.tour, box = $('#tour'), ring = $('#tour-ring');
+    if (!t || !box || !ring) return;
+    var target = document.querySelector(t.steps[t.i].el);
+    if (!target) return;
+    var r = target.getBoundingClientRect(), pad = 6, vw = window.innerWidth, vh = window.innerHeight;
+    ring.style.left = (r.left - pad) + 'px'; ring.style.top = (r.top - pad) + 'px';
+    ring.style.width = (r.width + pad * 2) + 'px'; ring.style.height = (r.height + pad * 2) + 'px';
+    var bw = box.offsetWidth, bh = box.offsetHeight, gap = 14, x, y;
+    if (r.bottom + gap + bh < vh) { y = r.bottom + gap; x = r.left; }
+    else if (r.top - gap - bh > 0) { y = r.top - gap - bh; x = r.left; }
+    else { y = Math.max(16, Math.min(r.top, vh - bh - 16)); x = r.right + gap; }
+    if (x + bw > vw - 16) x = vw - bw - 16;
+    box.style.left = Math.max(16, x) + 'px'; box.style.top = Math.max(16, y) + 'px';
+  }
+
+  function tourMove(d) {
+    var t = state.tour;
+    if (!t) return;
+    t.i = Math.max(0, Math.min(t.steps.length - 1, t.i + d));
+    paintTour();
+  }
+
+  function endTour() {
+    var t = state.tour;
+    state.tour = null;
+    ['#tour', '#tour-ring'].forEach(function (sel) { var el = $(sel); if (el) el.parentNode.removeChild(el); });
+    window.removeEventListener('resize', placeTour);
+    window.removeEventListener('scroll', placeTour, true);
+    if (t && t.back && t.back.focus && document.contains(t.back)) t.back.focus({ preventScroll: true });
+  }
   /* ---------------------------------------------------------------- */
   /* Shared view pieces                                               */
   /* ---------------------------------------------------------------- */
@@ -4453,6 +4586,7 @@
       items.push({ group: 'Actions', tag: icon('refresh', 16), label: 'Refresh the directory', sub: 'Re-read logs, inventory and contracts', action: 'refresh', raw: true });
     }
     items.push({ group: 'Actions', tag: icon(isDark() ? 'sun' : 'moon', 16), label: isDark() ? 'Switch to light mode' : 'Switch to dark mode', sub: 'Appearance', action: 'theme', raw: true });
+    items.push({ group: 'Actions', tag: icon('spark', 16), label: 'Take the tour', sub: 'A quick look at how Pangia works', action: 'tour', raw: true });
     items.push({ group: 'Actions', tag: icon('logout', 16), label: 'Sign out', sub: state.data.user.email, action: 'signout', raw: true });
     return items;
   }
@@ -4549,6 +4683,11 @@
     }
     if (name === 'portal-jump' && el) return portalJump(el.getAttribute('data-target'));
     if (name === 'portal-tab' && el) return portalTab(el.getAttribute('data-tab'));
+    if (name === 'welcome-enter') return enterPangia();
+    if (name === 'tour') return startTour();
+    if (name === 'tour-next') return tourMove(1);
+    if (name === 'tour-back') return tourMove(-1);
+    if (name === 'tour-end') return endTour();
     if (name === 'program-interest' && el) {
       el.disabled = true;
       PangiaDB.programInterest(el.getAttribute('data-school-id'), el.getAttribute('data-program')).then(function (list) {
@@ -5157,6 +5296,11 @@
       closeModal();
       if (state.palette.open) closePalette(); else openPalette();
       return;
+    }
+    if (state.tour && !state.palette.open) {
+      if (e.key === 'Escape') { e.preventDefault(); return endTour(); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); return tourMove(1); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); return tourMove(-1); }
     }
     if (state.modal && e.key === 'Escape') { e.preventDefault(); closeModal(); return; }
     if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('clickrow')) { e.preventDefault(); return doAction(e.target.getAttribute('data-action'), e.target); }
