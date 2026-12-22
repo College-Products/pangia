@@ -1,6 +1,7 @@
 // Emails Managers when a school's registered info changes (notifyManagers_ in Code.gs),
 // emails new messages to the other side of the conversation,
-// and emails Managers when a school asks for more marketing material.
+// emails Managers when a school asks for more marketing material,
+// and emails Super Admins (only) 60 and 30 days before a contract ends.
 // Called every 5 minutes by the database scheduler (see the manager_alerts migration).
 //
 // Secrets (set with `supabase secrets set`, never in this repo):
@@ -116,7 +117,10 @@ Deno.serve(async (req) => {
   const mk = await notifyMarketing(db, to);
   failures.push(...mk.failures);
 
-  return Response.json({ sent, messages: msg.sent, marketing: mk.sent, failures }, { status: failures.length ? 502 : 200 });
+  const ct = await notifyContracts(db);
+  failures.push(...ct.failures);
+
+  return Response.json({ sent, messages: msg.sent, marketing: mk.sent, contracts: ct.sent, failures }, { status: failures.length ? 502 : 200 });
 });
 
 // Marketing material requests: one email per request, to every active Manager.
@@ -144,6 +148,42 @@ async function notifyMarketing(db: any, to: string[]): Promise<{ sent: number; f
     } catch (e) {
       failures.push(String(e));
     }
+  }
+  return { sent, failures };
+}
+
+// Contract renewal reminders: internal, to active Super Admins only. Never to schools or Campus Managers.
+// deno-lint-ignore no-explicit-any
+async function notifyContracts(db: any): Promise<{ sent: number; failures: string[] }> {
+  const failures: string[] = [];
+  const due = await db.rpc("contract_reminders_due");
+  if (due.error) return { sent: 0, failures: [due.error.message] };
+  if (!(due.data ?? []).length) return { sent: 0, failures };
+  const admins = await db.from("profiles").select("email").eq("role", "manager").eq("super_admin", true).eq("status", "active");
+  if (admins.error) return { sent: 0, failures: [admins.error.message] };
+  const to = ((admins.data ?? []) as { email: string | null }[]).map((p) => p.email).filter(Boolean) as string[];
+  if (!to.length) return { sent: 0, failures: ["Contract reminders are due, but there are no active Super Admins"] };
+  let sent = 0;
+  for (const c of due.data) {
+    const ends = new Date(`${c.end_date}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+    const left = `${c.days_left} day${c.days_left === 1 ? "" : "s"}`;
+    // Saved before sending, so a failed save can never repeat the email every 5 minutes.
+    const mark = await db.from("contract_reminders").insert({ contract_id: c.contract_id, end_date: c.end_date, days: c.days });
+    if (mark.error) { failures.push(mark.error.message); continue; }
+    try {
+      await sendEmail(to, `Pangia: ${c.school} contract ends in ${left}`,
+        `<p>The contract with <b>${escapeHtml(c.school)}</b> ends on <b>${escapeHtml(ends)}</b> (${left} from today).</p>` +
+        `<p><a href="${escapeHtml(`${APP_URL}/#/school/${encodeURIComponent(c.school)}`)}">Open in Pangia</a></p>`);
+      sent++;
+    } catch (e) {
+      failures.push(String(e));
+      // Not sent: clear the mark so the next run tries again.
+      const undo = await db.from("contract_reminders").delete().eq("contract_id", c.contract_id).eq("end_date", c.end_date).eq("days", c.days);
+      if (undo.error) failures.push(undo.error.message);
+      continue;
+    }
+    const log = await db.from("activity").insert({ school_id: c.school_id, tag: "CT", text: `${c.days}-day renewal reminder emailed` });
+    if (log.error) failures.push(log.error.message);
   }
   return { sent, failures };
 }

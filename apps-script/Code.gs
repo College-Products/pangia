@@ -3265,7 +3265,7 @@ function setupPangiaV2() {
     if (['refreshSnapshot', 'sendRenewalReminders'].indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('refreshSnapshot').timeBased().everyMinutes(15).create();
-  ScriptApp.newTrigger('sendRenewalReminders').timeBased().everyDays(1).atHour(8).create();
+  // Renewal reminders now come from Supabase (notify-managers), so no trigger is created for them here.
 
   const snap = refreshSnapshot();
   Logger.log('Pangia v2 is set up. ' + snap.schools.length + ' schools found.');
