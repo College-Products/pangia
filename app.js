@@ -6136,9 +6136,12 @@
     var from = (cur - 1) * size;
     hits.forEach(function (r, i) { r.hidden = i < from || i >= from + size; });
     var btn = function (p, label, name, off) { return '<button type="button" class="pgbtn" data-page="' + p + '"' + (name ? ' aria-label="' + name + '"' : '') + (off ? ' disabled' : '') + (label === String(p) && p === cur ? ' aria-current="page"' : '') + '>' + label + '</button>'; };
+    // Seven numbers in a row (three on phones), plus the first and last page.
+    var span = window.matchMedia('(max-width: 640px)').matches ? 3 : 7;
+    var lo = Math.max(1, Math.min(cur - (span - 1) / 2, pages - span + 1)), hi = lo + span - 1;
     var nums = '', last = 0;
     for (var p = 1; p <= pages; p++) {
-      if (p !== 1 && p !== pages && Math.abs(p - cur) > 1) continue;
+      if (p !== 1 && p !== pages && (p < lo || p > hi)) continue;
       if (p - last === 2) nums += btn(p - 1, String(p - 1), 'Page ' + (p - 1));
       else if (p - last > 2) nums += '<span class="muted" aria-hidden="true">...</span>';
       nums += btn(p, String(p), 'Page ' + p);
