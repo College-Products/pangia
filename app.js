@@ -918,8 +918,13 @@
         (useDb() && u.role === 'Manager' ? '<span class="nav-label">Admin</span>' + navLink('#/users-roles', 'users', 'Users and Roles', r === 'team') + (isSuperAdmin() ? navLink('#/activity', 'spark', 'App activity', r === 'activity') : '') : '');
     } else if (u.role === 'Campus Manager') {
       var openCm = d.schools.reduce(function (n, s) { return n + (s.openTasks || 0); }, 0);
-      nav = navLink('#/', 'school', 'My schools', r === 'home' || r === 'school', openCm ? '<span class="count" title="Open CM tasks">' + openCm + '</span>' : '') +
-        (canMessage() ? navLink('#/messages', 'mail', 'Messages', r === 'messages') : '') +
+      nav = (cmHomeOn() ? navLink('#/', 'home', 'Home', r === 'home') +
+          navLink('#/tasks', 'clip', 'Tasks', r === 'tasks', '<span class="count" data-cm-count="tasks" title="Open CM tasks" hidden></span>') +
+          navLink('#/pickups', 'collection', 'Pickups', r === 'pickups') +
+          navLink('#/messages', 'mail', 'Messages', r === 'messages', '<span class="count" data-cm-count="messages" title="New reply" hidden></span>') +
+          (cmSchool() ? navLink(schoolHref(cmSchool()), 'school', 'School details', r === 'school') : '')
+        : navLink('#/', 'school', 'My schools', r === 'home' || r === 'school', openCm ? '<span class="count" title="Open CM tasks">' + openCm + '</span>' : '') +
+          (canMessage() ? navLink('#/messages', 'mail', 'Messages', r === 'messages') : '')) +
         (can('contacts') ? navLink('#/contacts', 'users', 'Contacts', r === 'contacts') : '') +
         (can('map') ? navLink('#/map', 'map', 'Map', r === 'map') : '') +
         (can('assets') ? navLink('#/assets', 'library', 'Asset Library', r === 'assets') : '') +
@@ -934,7 +939,7 @@
     var dark = isDark();
 
     $('#app').innerHTML =
-      '<div class="shell">' +
+      '<div class="shell' + (cmHomeOn() ? ' cm-shell' : '') + '">' + (cmHomeOn() ? cmTop() : '') +
       '<aside class="side"><a class="brand" href="#/">' + logo() + '<span><b>Pangia' + towel() + '</b><small>by College Products</small></span></a>' +
       '<nav class="nav" aria-label="Main">' + nav + '</nav>' +
       '<div class="me"><div class="avatar">' + (pic ? '<img src="' + esc(pic) + '" alt="" referrerpolicy="no-referrer">' : esc(initials(u.name))) + '</div>' +
@@ -949,7 +954,7 @@
       '<button type="button" class="iconbtn" data-action="theme" aria-label="' + (dark ? 'Switch to light mode' : 'Switch to dark mode') + '">' + icon(dark ? 'sun' : 'moon') + '</button>' +
       '</div></div>' +
       '<main class="view" id="view">' + inner + '</main>' +
-      '</div></div>';
+      '</div>' + (cmHomeOn() ? cmBar(r) : '') + '</div>';
   }
 
   /* ---------------------------------------------------------------- */
@@ -968,7 +973,7 @@
       h = h.slice(0, qIndex);
     }
     var parts = h.split('/');
-    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding', 'users-roles', 'messages', 'activity'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
+    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding', 'users-roles', 'messages', 'activity', 'tasks', 'pickups', 'more'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
     if (parts[0] === 'school' && parts[1]) return { name: 'school', school: decodeURIComponent(parts.slice(1).join('/')), query: query };
     if (parts[0] === 'logs' && LOG_NAMES[parts[1]] && !noSheets()) return { name: 'logs', type: parts[1], query: query };
     if (parts[0] === 'schools' && can('directory')) return { name: 'schools', query: query };
@@ -982,6 +987,7 @@
     if (parts[0] === 'users-roles' && useDb() && isManager()) return { name: 'team', query: query };
     if (parts[0] === 'activity' && useDb() && isSuperAdmin()) return { name: 'activity', query: query };
     if (parts[0] === 'messages' && canMessage()) return { name: 'messages', school: parts[1] ? decodeURIComponent(parts.slice(1).join('/')) : '', query: query };
+    if (cmHomeOn() && ['tasks', 'pickups', 'more'].indexOf(parts[0]) !== -1) return { name: parts[0], query: query };
     if (parts[0] === 'season' && isSuperAdmin()) return { name: 'season', query: query };
     return { name: 'home', query: query };
   }
@@ -1016,6 +1022,7 @@
     else if (route.name === 'messages') html = viewMessages(route.school, msgChannel(route));
     else if (r === 'Manager') html = viewManagerHome();
     else if (isTeam()) html = viewTeamHome();
+    else if (cmHomeOn()) html = viewCm(route.name);
     else if (r === 'Campus Manager') html = viewCampusHome();
     else html = viewAdminHome();
     renderShell(route, html);
@@ -1037,6 +1044,7 @@
     if (route.name === 'activity') loadActivityPage();
     if (route.name === 'messages') loadMessagesPage(route.school, msgChannel(route));
     if (route.name === 'home' && r === 'School Admin' && useDb()) loadPortal();
+    if (cmHomeOn()) loadCm();
     trackView(route);
     maybeWelcome();
     if (route.name === 'inventory') loadInventory(true).then(paintInventory).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#inv-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
@@ -1113,7 +1121,8 @@
       steps.push({ tab: 'messages', el: '#ptp-messages #msg-h', card: true, title: 'Messages', body: 'Write to our team here any time. We get an email and reply right in this thread.' });
       steps.push({ tab: 'info', el: '#ptp-info #reg-h', card: true, title: 'School info', body: 'Your move-in and move-out dates, address and contacts. We use them to plan deliveries and print materials, so please keep them current.' });
     } else if (r === 'Campus Manager') {
-      steps.push({ el: '.side .nav', title: 'Everything is in the sidebar', body: 'Your schools, messages and apps are all one click away.' });
+      steps.push({ el: '.side .nav', title: 'Everything is in the sidebar', body: 'Your tasks, pickups, messages and apps are all one click away.' });
+      steps.push({ el: '.cm-bar', title: 'Everything is at the bottom', body: 'Your tasks, pickups and messages are one tap away. Your apps and school details are under More.' });
       steps.push({ el: '.nav a[href*="cm-app"]', title: 'CM Logs app', body: 'Your tasks, on your phone or computer. You can also see and update them on your school\'s page here.' });
       steps.push({ el: '.nav a[href*="collections-app"]', title: 'Collections app', body: 'Mark each pickup here as you collect it.' });
       steps.push({ el: '.nav a[href="#/messages"]', title: 'Messages', body: 'Write to the managers any time. They get an email and reply here.' });
@@ -1214,7 +1223,7 @@
   /* App activity: what gets recorded (page and action names only)    */
   /* ---------------------------------------------------------------- */
 
-  var TRACK_SKIP = ['act-days', 'act-person', 'palette-bg', 'modal-bg', 'tour-next', 'tour-back', 'close-modal', 'portal-tab', 'welcome-enter', 'tour-end'];
+  var TRACK_SKIP = ['cm-open', 'cm-by', 'act-days', 'act-person', 'palette-bg', 'modal-bg', 'tour-next', 'tour-back', 'close-modal', 'portal-tab', 'welcome-enter', 'tour-end'];
   function trackEv(kind, name, detail, school) {
     if (!useDb() || !window.PangiaDB || !PangiaDB.track) return;
     try { PangiaDB.track(kind, name, detail, school); } catch (e) { /* never block the app */ }
@@ -1240,13 +1249,13 @@
   function isSuperAdmin() { return !!(state.data && state.data.user.superAdmin && role() === 'Manager'); }
 
   var ACT_PAGES = { home: 'Home', schools: 'Schools', school: 'A school page', contracts: 'Contracts', contacts: 'Contacts', map: 'Map', assets: 'Asset Library',
-    finance: 'Invoices and tax', inventory: 'Inventory', season: 'Season board', onboarding: 'Onboarding', team: 'Users and Roles', messages: 'Messages',
+    finance: 'Invoices and tax', inventory: 'Inventory', season: 'Season board', onboarding: 'Onboarding', team: 'Users and Roles', messages: 'Messages', tasks: 'Campus Manager tasks', pickups: 'Campus Manager pickups', more: 'Campus Manager menu',
     activity: 'App activity', lost: 'A missing page', 'logs:cm': 'CM Logs', 'logs:delivery': 'Delivery Logs', 'logs:collection': 'Collection Logs',
     portal: 'School portal', 'portal:overview': 'Portal: Overview', 'portal:season': 'Portal: Deliveries and pickups', 'portal:programs': 'Portal: Programs',
     'portal:invoices': 'Portal: Invoices', 'portal:messages': 'Portal: Messages', 'portal:info': 'Portal: School info' };
   var ACT_DOES = { signin: 'Signed in', theme: 'Changed light or dark mode', signout: 'Signed out', tour: 'Took the tour', palette: 'Opened search', refresh: 'Refreshed the directory',
     'portal-jump': 'Clicked a portal number', 'program-interest': 'Said they\'re interested in a program', 'program-more': 'Read about a program', 'rentals-csv': 'Downloaded the rentals list',
-    'edit-log': 'Opened a log row', 'copy-emails': 'Copied emails', 'copy-link': 'Copied a link', copy: 'Copied a value', 'customize-home': 'Customized Home', 'home-save': 'Saved Home layout',
+    'cm-tick': 'Marked a task done or reopened it', 'cm-note': 'Saved a task note', 'edit-log': 'Opened a log row', 'copy-emails': 'Copied emails', 'copy-link': 'Copied a link', copy: 'Copied a value', 'customize-home': 'Customized Home', 'home-save': 'Saved Home layout',
     'new-invoice': 'Started an invoice', 'edit-invoice': 'Opened an invoice', 'inv-status': 'Changed an invoice status', 'prepare-lease': 'Prepared lease invoices', 'export-qb': 'Exported to QuickBooks',
     'export-tax': 'Exported tax', 'export-ye': 'Exported year-end', 'export-restock': 'Exported the restock plan', 'export-ship': 'Exported shipments', 'file-period': 'Filed a tax period', unfile: 'Undid a tax filing',
     'log-shipment': 'Logged a shipment', 'edit-shipment': 'Opened a shipment', 'del-shipment': 'Deleted a shipment', 'add-contact': 'Started a contact', 'edit-contact': 'Opened a contact',
@@ -2628,7 +2637,7 @@
   }
 
   function loadThreadInto(school, mine, channel) {
-    return PangiaDB.loadThread(school, channel).then(function (rows) { paintThread(rows, mine); }, function (err) {
+    return PangiaDB.loadThread(school, channel).then(function (rows) { paintThread(rows, mine); if (cmHomeOn()) cmSeen(school, rows); }, function (err) {
       var b = $('#thread'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
     });
   }
@@ -2645,7 +2654,7 @@
     return '<header class="pagehead"><div class="titles"><h1 class="h1">Messages</h1><p class="sub">' + (mineCm ? 'Your conversation with the College Products managers.' : cm ? 'Conversations with Campus Managers. Newest first.' : 'Conversations with school housing staff. Newest first.') + '</p></div></header>' +
       (isManager() ? '<nav class="segbar" aria-label="Who you are writing with" style="margin-bottom:16px">' + tab('school', 'School staff') + tab('cm', 'Campus Managers') + '</nav>' : '') +
       '<div class="row" style="align-items:flex-start;gap:20px">' +
-      '<section class="card" style="flex:1 1 300px;gap:4px" aria-label="Schools with messages">' + pick + '<div id="threads"><div class="skel" style="height:240px"></div></div></section>' +
+      (mineCm && state.data.schools.length === 1 ? '' : '<section class="card" style="flex:1 1 300px;gap:4px" aria-label="Schools with messages">' + pick + '<div id="threads"><div class="skel" style="height:240px"></div></div></section>') +
       '<section class="card" style="flex:2 1 480px" aria-labelledby="msg-h">' +
       (school ? '<div class="card-head"><h2 id="msg-h">' + esc(school) + '</h2><a href="' + schoolHref(school) + '">School page</a></div>' + threadBox(school, mineCm ? 'school' : 'team', channel)
         : '<h2 id="msg-h" class="sr-only">Conversation</h2><div class="empty">Pick a school to read and reply.</div>') + '</section></div>';
@@ -2675,6 +2684,254 @@
   /* Campus Manager home                                              */
   /* ---------------------------------------------------------------- */
 
+  // Built for a phone: tasks first, then pickups, messages and stock. Tasks and pickups come from the logs copied into Supabase.
+  function cmHomeOn() { return useDb() && role() === 'Campus Manager'; }
+  function cmKey() { return 'pangia_cm_school_' + state.data.user.email; }
+  function cmSchool() {
+    var list = state.data.schools, want = state.cmSchool || '';
+    if (!want) { try { want = localStorage.getItem(cmKey()) || ''; } catch (e) { /* private mode */ } }
+    var hit = list.filter(function (s) { return s.name === want; })[0] || list[0];
+    return hit ? hit.name : '';
+  }
+  function cmData() { return (state.cm || {})[cmSchool()] || null; }
+  function plural(n, w) { return fmtNum(n) + ' ' + w + (n === 1 ? '' : 's'); }
+
+  function cmTop() {
+    var s = cmSchool();
+    return '<header class="cm-top"><a href="#/" aria-label="Home">' + logo(34) + '</a><div><b>' + esc(s || 'Pangia') + '</b><small>Campus Manager</small></div>' +
+      '<a class="avatar" href="#/more" aria-label="Your account">' + esc(initials(state.data.user.name)) + '</a></header>';
+  }
+  function cmBar(r) {
+    var item = function (href, ico, label, on, count) {
+      return '<a href="' + href + '"' + (on ? ' aria-current="page"' : '') + '>' + icon(ico, 22) + '<span>' + label + '</span>' + (count ? '<span class="cm-dot" data-cm-count="' + count + '" hidden></span>' : '') + '</a>';
+    };
+    return '<nav class="cm-bar" aria-label="Menu">' + item('#/', 'home', 'Home', r === 'home') + item('#/tasks', 'clip', 'Tasks', r === 'tasks', 'tasks') +
+      item('#/pickups', 'collection', 'Pickups', r === 'pickups') + item('#/messages', 'mail', 'Messages', r === 'messages', 'messages') +
+      item('#/more', 'layers', 'More', ['home', 'tasks', 'pickups', 'messages'].indexOf(r) === -1) + '</nav>';
+  }
+
+  function viewCm(page) {
+    var d = state.data, title = { tasks: 'Tasks', pickups: 'Pickups', more: 'More' }[page] || greeting() + ', ' + esc(firstName(d.user.name));
+    if (!d.schools.length) return '<header class="pagehead"><div class="titles"><h1 class="h1">' + title + '</h1></div></header><div class="empty">No schools are assigned to your account yet. Ask your manager to set your school scope.</div>';
+    var cur = cmSchool();
+    var pick = d.schools.length > 1 && page !== 'more' ? '<div class="field cm-pick"><label for="cm-school">School</label><select id="cm-school">' + d.schools.map(function (s) {
+      return '<option' + (s.name === cur ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select></div>' : '';
+    return '<header class="pagehead"><div class="titles"><h1 class="h1">' + title + '</h1><p class="sub" id="cm-sub"></p></div>' + pick + '</header>' +
+      '<div id="cm-body" data-page="' + page + '">' + (page === 'more' ? cmMore() : '<div class="skel" style="height:260px"></div>') + '</div>';
+  }
+
+  // Rows with Pangia's own edits on top, including ones already in the Sheet but not copied back yet.
+  function cmRows(kind) {
+    var c = cmData();
+    if (!c || !c.logs) return [];
+    var t = { kind: kind, rows: c.logs[kind], edits: c.logs.edits };
+    return t.rows.map(function (r) {
+      var e = logEditFor(t, r), v = r;
+      if (e && (e.status === 'pending' || (e.status === 'applied' && (!c.logs.syncedAt || new Date(e.at) > new Date(c.logs.syncedAt))))) {
+        v = Object.assign({}, r);
+        var map = LOG_EDIT_FIELDS[kind];
+        Object.keys(e.changes).forEach(function (f) { if (map[f]) v[map[f]] = e.changes[f]['new'] || ''; });
+      }
+      return Object.assign({}, v, { edit: e, hallName: hallName(t.rows, r.hall) || r.hall || 'No hall set' });
+    });
+  }
+  // Never say "all caught up" for a school whose log has not been copied in.
+  function cmLinked() { var c = cmData(); return !!(c && c.logs && (c.logs.syncedAt || c.logs.cm.length)); }
+  function cmOpen(r) { return !r.status || LOG_OPEN.test(r.status); }
+  function cmOpenTasks() {
+    var rank = { high: 0, medium: 1, low: 3 }, of = function (r) { var x = rank[norm(r.priority)]; return x == null ? 2 : x; };
+    return cmRows('cm').filter(function (r) { return cmOpen(r) && (r.action || r.student); }).sort(function (a, b) { return of(a) - of(b) || String(a.added || '9').localeCompare(String(b.added || '9')) || a.rowNo - b.rowNo; });
+  }
+  // From September to January only the fall pickups are due. Academic-year rentals are collected in spring.
+  function cmPickups() {
+    var m = new Date().getMonth(), fall = m >= 8 || m === 0, out = { now: [], later: 0 };
+    cmRows('collection').forEach(function (r) {
+      if (!r.student && !r.product) return;
+      if (fall && /^\s*(ay\b|academic|year|4|spring)/i.test(r.run)) { if (cmOpen(r)) out.later++; return; }
+      out.now.push(r);
+    });
+    out.left = out.now.filter(cmOpen);
+    return out;
+  }
+  function cmHalls(rows) {
+    var by = {};
+    rows.forEach(function (r) { (by[r.hallName] = by[r.hallName] || []).push(r); });
+    return Object.keys(by).sort().map(function (h) { return { hall: h, rows: by[h].sort(function (a, b) { return String(a.room).localeCompare(String(b.room), undefined, { numeric: true }); }) }; });
+  }
+
+  function cmCall(r) {
+    var h = telHref(r.phone);
+    return h ? '<a class="cm-call" href="' + esc(h) + '" aria-label="Call ' + esc(r.student || 'the student') + '">' + icon('phone', 19) + '</a>' : '<span></span>';
+  }
+  function cmTask(r) {
+    var done = !cmOpen(r), open = state.cmOpenId === r.id, name = r.action || 'Task', e = r.edit;
+    var where = [r.hallName + (r.room ? ' ' + r.room : ''), r.student].filter(Boolean).join(' · ');
+    return '<div class="cm-task' + (done ? ' done' : '') + '"><button type="button" class="cm-tick" data-action="cm-tick" data-id="' + esc(r.id) + '" aria-label="' + (done ? 'Reopen: ' : 'Mark done: ') + esc(name + ', ' + where) + '"><i>' + icon('check', 16, 2.4) + '</i></button>' +
+      '<button type="button" class="cm-open" data-action="cm-open" data-id="' + esc(r.id) + '" aria-expanded="' + open + '"><b>' + esc(name) + '</b>' + (!done && /^high/i.test(r.priority) ? ' <span class="badge sm b-bad">High</span>' : '') + (/^partial/i.test(r.status) ? ' <span class="badge sm b-warn">Partly done</span>' : '') +
+      '<span class="cm-where">' + esc(where) + '</span>' + (e && e.status !== 'pending' && e.status !== 'applied' ? '<span class="cm-where" style="color:var(--bad)">Not saved: ' + esc(e.message || 'the Sheet could not be updated.') + '</span>' : '') + '</button>' + cmCall(r) +
+      (open ? '<div class="cm-more">' + [r.taskNotes, r.upgrades ? 'Upgrades: ' + r.upgrades : '', r.added ? 'Added ' + fmtYmd(r.added) : ''].filter(Boolean).map(function (x) { return '<p>' + esc(x) + '</p>'; }).join('') +
+        '<label class="sr-only" for="cm-note">Notes</label><textarea id="cm-note" rows="2" maxlength="2000" placeholder="Add a note">' + esc(r.notes || '') + '</textarea><button type="button" class="btn" data-action="cm-note" data-id="' + esc(r.id) + '">Save note</button></div>' : '') + '</div>';
+  }
+  function cmList(rows) { return '<div class="cm-panel">' + (rows.length ? rows.map(cmTask).join('') : '<p class="cm-none">' + (cmLinked() ? 'All caught up. So long, and thanks for all the fridges.' : 'No CM Log linked yet.') + '</p>') + '</div>'; }
+
+  function cmPickCard(p) {
+    var app = appFor('collection'), s = season(new Date()), total = p.now.length, done = total - p.left.length;
+    var btn = app ? '<a class="btn" href="' + esc(safeUrl(app.url)) + '" target="_blank" rel="noopener">Open ' + esc(app.name) + icon('ext', 16, 2) + '</a>' : '';
+    var later = p.later ? '<p class="cm-later">' + plural(p.later, 'academic-year pickup') + ' due in spring</p>' : '';
+    if (!total) return '<section class="cm-pickcard" aria-label="Pickups"><h3>' + esc(s.title) + '</h3><p>No pickups on your list right now.</p>' + later + btn + '</section>';
+    var halls = cmHalls(p.left).sort(function (a, b) { return b.rows.length - a.rows.length; });
+    return '<section class="cm-pickcard" aria-label="Pickups"><h3>' + esc(s.log === 'collection' ? s.title : 'Pickups') + '</h3><p><b class="cm-big">' + fmtNum(done) + '</b> of ' + plural(total, 'pickup') + ' done</p>' +
+      '<div class="cm-track"><i style="width:' + Math.round(done / total * 100) + '%"></i></div>' +
+      halls.slice(0, 5).map(function (h) { return '<div class="cm-hall"><span>' + esc(h.hall) + '</span><b>' + h.rows.length + ' left</b></div>'; }).join('') +
+      (halls.length > 5 ? '<div class="cm-hall"><a href="#/pickups">' + plural(halls.length - 5, 'more hall') + '</a></div>' : '') + later + btn + '</section>';
+  }
+  function cmStock(s) {
+    if (!s || !(s.products || []).length) return '';
+    return '<div class="cm-sec"><h2>Stock at your school</h2></div><div class="cm-panel">' + s.products.map(function (p) {
+      return '<div class="cm-line"><span class="t"><b>' + esc(p.label) + '</b><span>' + (p.inStock == null ? 'Stock count missing' : fmtNum(p.inStock) + ' in stock for ' + fmtNum(p.ordered || 0) + ' ordered') + '</span></span>' +
+        (p.status && p.inStock != null ? '<span class="badge ' + (STOCK_CLASS[p.status] || 'b-mute') + '">' + esc(p.status) + '</span>' : '') + '</div>'; }).join('') + '</div>';
+  }
+  function cmMore() {
+    var line = function (href, ico, title, sub, ext) { return '<a class="cm-line" href="' + esc(href) + '"' + (ext ? ' target="_blank" rel="noopener"' : '') + '>' + icon(ico, 22) + '<span class="t"><b>' + esc(title) + '</b>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</span>' + icon(ext ? 'ext' : 'chev', 18) + '</a>'; };
+    var act = function (action, ico, title) { return '<button type="button" class="cm-line" data-action="' + action + '">' + icon(ico, 22) + '<span class="t"><b>' + title + '</b></span></button>'; };
+    return '<div class="cm-slim"><div class="cm-panel">' + state.data.schools.map(function (s) { return line(schoolHref(s.name), 'school', state.data.schools.length > 1 ? s.name : 'School details', state.data.schools.length > 1 ? 'School details' : s.name); }).join('') +
+      (can('contacts') ? line('#/contacts', 'users', 'Contacts') : '') + (can('map') ? line('#/map', 'map', 'Map') : '') + (can('assets') ? line('#/assets', 'library', 'Asset Library') : '') + '</div>' +
+      ((state.data.apps || []).length ? '<div class="cm-sec"><h2>Apps</h2></div><div class="cm-panel">' + state.data.apps.filter(function (x) { return safeUrl(x.url); }).map(function (x) { return line(safeUrl(x.url), x.icon || 'ext', x.name, '', true); }).join('') + '</div>' : '') +
+      '<div class="cm-sec"><h2>Your account</h2></div><div class="cm-panel">' + act('palette', 'search', 'Search') + act('theme', isDark() ? 'sun' : 'moon', isDark() ? 'Switch to light mode' : 'Switch to dark mode') + act('signout', 'logout', 'Sign out') + '</div></div>';
+  }
+
+  function paintCm() {
+    var box = $('#cm-body'), c = cmData();
+    if (cmHomeOn()) paintCmCounts();
+    if (!box || !c || box.getAttribute('data-page') === 'more') return;
+    var page = box.getAttribute('data-page'), sub = $('#cm-sub');
+    if (!c.logs) { box.innerHTML = '<div class="empty">' + esc(c.error || 'Your tasks could not load.') + '</div>'; return; }
+    var open = cmOpenTasks(), p = cmPickups(), high = open.filter(function (r) { return /^high/i.test(r.priority); }).length;
+    var s = state.data.schools.filter(function (x) { return x.name === cmSchool(); })[0];
+    if (page === 'tasks') {
+      var by = state.cmBy === 'hall' ? 'hall' : 'priority', today0 = todayYmd();
+      var done = cmRows('cm').filter(function (r) { return /^completed/i.test(r.status) && r.completed === today0; });
+      sub.textContent = open.length ? plural(open.length, 'open task') + (high ? ', ' + high + ' high priority' : '') : '';
+      box.innerHTML = '<div class="cm-slim"><div class="segbar" role="group" aria-label="Order tasks by">' + [['priority', 'By priority'], ['hall', 'By hall']].map(function (b) {
+        return '<button type="button" class="seg" data-action="cm-by" data-by="' + b[0] + '" aria-pressed="' + (by === b[0]) + '">' + b[1] + '</button>'; }).join('') + '</div>' +
+        (by === 'hall' && open.length ? cmHalls(open).map(function (h) { return '<div class="cm-sec"><h2>' + esc(h.hall) + '</h2></div>' + cmList(h.rows); }).join('') : cmList(open)) +
+        (done.length ? '<div class="cm-sec"><h2>Done today</h2></div>' + cmList(done) : '') + '</div>';
+    } else if (page === 'pickups') {
+      sub.textContent = p.left.length ? 'Mark each pickup in the Collections app.' : '';
+      box.innerHTML = '<div class="cm-slim">' + cmPickCard(p) + cmHalls(p.left).map(function (h) {
+        return '<div class="cm-sec"><h2>' + esc(h.hall) + '</h2><span class="small muted">' + h.rows.length + ' left</span></div><div class="cm-panel">' + h.rows.map(function (r) {
+          return '<div class="cm-line"><span class="t"><b>' + esc(r.room ? 'Room ' + r.room : 'No room set') + '</b><span>' + esc([r.student, r.product].filter(Boolean).join(' · ')) + '</span></span>' + cmCall(r) + '</div>'; }).join('') + '</div>'; }).join('') + '</div>';
+    } else {
+      var m = c.thread && c.thread[c.thread.length - 1], pl = p.left.length;
+      sub.textContent = (open.length ? plural(open.length, 'open task') + (high ? ', ' + high + ' high priority' : '') : cmLinked() ? 'No open tasks' : 'No CM Log linked yet') + (pl ? ' and ' + plural(pl, 'pickup') + ' left.' : '.');
+      box.innerHTML = '<div class="cm-cols"><div><div class="cm-sec"><h2>Do first</h2><a href="#/tasks">All tasks</a></div>' + cmList(open.slice(0, window.innerWidth > 860 ? 8 : 3)) + '</div>' +
+        '<div><div class="cm-sec"><h2>Pickups</h2>' + (pl ? '<a href="#/pickups">See the list</a>' : '') + '</div>' + cmPickCard(p) +
+        '<div class="cm-sec"><h2>Messages</h2></div><div class="cm-panel"><a class="cm-line" href="' + msgHref(cmSchool(), 'cm') + '"><span class="t"><b>' + esc(m ? (m.side === 'team' ? m.author || 'College Products' : 'You') : 'Write to the managers') + '</b><span class="cm-prev">' + esc(m ? m.body : 'They get an email and reply here.') + '</span></span>' + icon('chev', 18) + '</a></div>' +
+        cmStock(s) + '</div></div>';
+    }
+  }
+
+  function cmSeenKey(school) { return 'pangia_cm_seen_' + state.data.user.email + '_' + norm(school); }
+  function cmSeen(school, rows) {
+    state.cm = state.cm || {};
+    var c = state.cm[school]; if (c) c.thread = rows;
+    var last = rows[rows.length - 1];
+    if (last) { try { localStorage.setItem(cmSeenKey(school), String(last.id)); } catch (e) { /* private mode */ } }
+    paintCmCounts();
+  }
+  function paintCmCounts() {
+    var c = cmData(), n = { tasks: c && c.logs ? cmOpenTasks().length : 0, messages: 0 };
+    var last = c && c.thread && c.thread[c.thread.length - 1];
+    if (last && last.side === 'team') { var seen = ''; try { seen = localStorage.getItem(cmSeenKey(cmSchool())); } catch (e) { /* private mode */ } if (seen !== String(last.id)) n.messages = 1; }
+    document.querySelectorAll('[data-cm-count]').forEach(function (el) { var v = n[el.getAttribute('data-cm-count')]; el.textContent = v || ''; el.hidden = !v; });
+  }
+
+  // Shows what is already loaded, then refreshes it behind the page.
+  function loadCm() {
+    var school = cmSchool();
+    if (!school) return Promise.resolve();
+    state.cmOpenId = '';
+    if (cmData()) paintCm();
+    return Promise.all([
+      PangiaDB.loadLogRows(school, false).then(function (l) { return { logs: l }; }, function (err) { console.warn('Tasks failed', err.detail || err); return { error: err.message }; }),
+      PangiaDB.loadThread(school, 'cm').then(null, function (err) { console.warn('Messages failed', err.detail || err); return null; })
+    ]).then(function (r) {
+      state.cm = state.cm || {};
+      var old = state.cm[school] || {};
+      // A save made while this was loading is newer than what came back.
+      state.cm[school] = { logs: (state.cmSaving ? old.logs : r[0].logs) || old.logs, error: r[0].error, thread: r[1] || old.thread };
+      if (cmHomeOn() && cmSchool() === school && !state.cmOpenId) paintCm(); else if (cmHomeOn()) paintCmCounts();
+    });
+  }
+
+  function cmToggle(id) {
+    state.cmOpenId = state.cmOpenId === id ? '' : id;
+    paintCm();
+    var b = document.querySelector('.cm-open[data-id="' + id + '"]'); if (b) b.focus({ preventScroll: true });
+  }
+  // Queues one change. If the log was copied again since the page loaded, the row has a new id: find it and try once more.
+  function cmSave(school, row, values, again) {
+    return PangiaDB.queueLogEdit('cm', row.id, values).then(function (e) {
+      var logs = state.cm[school].logs, had = row.edit;
+      logs.edits = logs.edits.filter(function (x) { return !(had && x.id === had.id && had.status === 'pending') && !(e && x.id === e.id); });
+      if (e) logs.edits.push(e);
+      if (state.schoolCache) delete state.schoolCache[school];
+      return e;
+    }, function (err) {
+      if (again || !/refreshed from the Sheet/i.test(err.message + ' ' + (err.detail && err.detail.message || ''))) throw err;
+      return PangiaDB.loadLogRows(school, false).then(function (l) {
+        state.cm[school].logs = l;
+        var hit = cmRows('cm').filter(function (r) { return r.rowNo === row.rowNo && norm(r.student) === norm(row.student) && norm(r.hall) === norm(row.hall) && norm(r.room) === norm(row.room) && norm(r.action) === norm(row.action); })[0];
+        if (!hit) throw err;
+        return cmSave(school, hit, values, true);
+      });
+    });
+  }
+  function cmFind(id) { return cmRows('cm').filter(function (r) { return r.id === id; })[0]; }
+  function cmTick(id) {
+    var r = cmFind(id), school = cmSchool();
+    if (!r || state.cmSaving) return;
+    var done = cmOpen(r), before = { status: r.status, by: r.completedBy, date: r.completed, notes: r.notes };
+    var values = done ? { status: 'Completed', date: todayYmd() } : { status: 'Pending', by: '', date: '' };
+    var btn = document.querySelector('.cm-tick[data-id="' + id + '"]'), row = btn && btn.closest('.cm-task');
+    if (row) row.classList.toggle('done', done);
+    state.cmSaving = true; state.cmOpenId = '';
+    cmSave(school, r, values).then(function () {
+      state.cmSaving = false; paintCm();
+      undoToast((done ? 'Marked done: ' : 'Reopened: ') + (r.action || 'Task'), function () {
+        var now = cmRows('cm').filter(function (x) { return x.rowNo === r.rowNo && norm(x.student) === norm(r.student); })[0];
+        if (!now || state.cmSaving) return;
+        state.cmSaving = true;
+        cmSave(school, now, before).then(function () {
+          // If the change reached the Sheet first, the undo has nothing to cancel. Check, so it never looks undone when it is not.
+          return PangiaDB.loadLogRows(school, false).then(function (l) {
+            state.cmSaving = false; state.cm[school].logs = l; paintCm();
+            var x = cmRows('cm').filter(function (y) { return y.rowNo === r.rowNo && norm(y.student) === norm(r.student); })[0];
+            if (x && cmOpen(x) !== done) toast('That was already saved to the log. Open Tasks and change it there in a few minutes.', true); else toast('Undone');
+          });
+        }).catch(cmFail);
+      });
+    }).catch(cmFail);
+  }
+  function cmFail(err) { state.cmSaving = false; paintCm(); if (err.code !== 'auth_expired') toast(err.message || 'Could not save the change.', true); }
+  function cmNote(id, btn) {
+    var r = cmFind(id), box = $('#cm-note');
+    if (!r || !box || state.cmSaving) return;
+    btn.disabled = true; btn.textContent = 'Saving...'; state.cmSaving = true;
+    cmSave(cmSchool(), r, { notes: box.value.trim() }).then(function (e) {
+      state.cmSaving = false; state.cmOpenId = ''; paintCm(); toast(e ? 'Note saved' : 'No changes to save.');
+    }).catch(function (err) { state.cmSaving = false; btn.disabled = false; btn.textContent = 'Save note'; if (err.code !== 'auth_expired') toast(err.message || 'Could not save the note.', true); });
+  }
+  function undoToast(msg, fn) {
+    var root = $('#toast-root'), old = root.querySelector('.toast.undo'); if (old) old.remove();
+    var el = document.createElement('div'), b = document.createElement('button'), t = document.createElement('span');
+    el.className = 'toast undo'; t.textContent = msg; b.type = 'button'; b.textContent = 'Undo';
+    b.addEventListener('click', function () { el.remove(); fn(); });
+    el.appendChild(t); el.appendChild(b); root.appendChild(el);
+    setTimeout(function () { el.remove(); }, 6000);
+  }
+
+  // The older home, only used when Supabase is switched off.
   function viewCampusHome() {
     var d = state.data;
     var cards = d.schools.map(function (s) {
@@ -5495,6 +5752,10 @@
       if (mq) { mq.value = Math.max(0, Math.min(10000, (Math.floor(Number(mq.value)) || 0) + Number(el.getAttribute('data-by')) * (mq.name === 'rack' ? 25 : 1))); mkOtherShown(); }
       return;
     }
+    if (name === 'cm-tick' && el) return cmTick(el.getAttribute('data-id'));
+    if (name === 'cm-open' && el) return cmToggle(el.getAttribute('data-id'));
+    if (name === 'cm-note' && el) return cmNote(el.getAttribute('data-id'), el);
+    if (name === 'cm-by' && el) { state.cmBy = el.getAttribute('data-by'); paintCm(); var cb = document.querySelector('[data-action="cm-by"][data-by="' + state.cmBy + '"]'); if (cb) cb.focus(); return; }
     if (name === 'edit-log' && el) return openLogEditModal(el.getAttribute('data-log'), Number(el.getAttribute('data-i')));
     if (name === 'edit-contact' && el) {
       var id = el.getAttribute('data-id');
@@ -6275,6 +6536,7 @@
     tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')).q = e.target.value; tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')).page = 1; tfAll();
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'cm-school') { state.cmSchool = e.target.value; try { localStorage.setItem(cmKey(), state.cmSchool); } catch (err) { /* private mode */ } renderRoute(); var cs = $('#cm-school'); if (cs) cs.focus({ preventScroll: true }); return; }
     if (e.target.id === 'msg-pick') { if (e.target.value) location.hash = msgHref(e.target.value, 'cm'); return; }
     if (!e.target.classList || !e.target.classList.contains('tf-sel')) return;
     var st = tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')), c = e.target.getAttribute('data-col');
