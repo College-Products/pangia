@@ -2509,7 +2509,7 @@
     var open = rows.filter(function (r) { return LOG_OPEN.test(r.status || ''); }).length;
     var url = noSheets() ? '' : safeUrl(opts.url);
     return '<section class="card span-all" aria-labelledby="' + id + '-h"><div class="card-head" style="flex-wrap:wrap;gap:10px"><div><h2 id="' + id + '-h">' + esc(title) + '</h2>' +
-      '<span class="small muted">' + fmtNum(open) + ' open of ' + fmtNum(rows.length) + (opts.syncedAt ? ' · copied from the Sheet ' + esc(relTime(opts.syncedAt)) : '') + '</span></div>' +
+      '<span class="small muted">' + fmtNum(open) + ' open of ' + fmtNum(rows.length) + (opts.syncedAt ? ' · copied from the Sheet ' + esc(relTime(opts.syncedAt)) : '') + '</span>' + (opts.note ? '<div class="small muted">' + esc(opts.note) + '</div>' : '') + '</div>' +
       '<div class="row" style="gap:8px"><input type="search" class="log-q" data-log="' + id + '" placeholder="Search" aria-label="Search ' + esc(title) + '" value="' + esc(t.q) + '" style="width:200px">' +
       '<label class="checkline"><input type="checkbox" class="log-open" data-log="' + id + '"' + (t.openOnly ? ' checked' : '') + '> Open only</label>' +
       (url ? '<a class="btn sm" href="' + esc(url) + '" target="_blank" rel="noopener">Open Sheet' + icon('ext', 14, 2) + '</a>' : '') + '</div></div>' +
@@ -2581,7 +2581,7 @@
     if (!lg || (!(lg.cm || []).length && !(lg.collection || []).length)) return '';
     return '<div class="grid">' +
       logTableCard('pl-cm', 'Campus Manager tasks', lg.cm || [], LOG_COLS.portalCm, { syncedAt: lg.syncedAt }) +
-      logTableCard('pl-col', 'Pickups', lg.collection || [], LOG_COLS.portalCollection, { syncedAt: lg.syncedAt }) + '</div>';
+      logTableCard('pl-col', 'Pickups on the Collection Log', lg.collection || [], LOG_COLS.portalCollection, { syncedAt: lg.syncedAt, note: 'Only pickups our team has logged so far.' }) + '</div>';
   }
 
   function rentalsCsv() {
