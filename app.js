@@ -2360,7 +2360,7 @@
     return rows.map(function (o) {
       var st = RENTAL_STATUS[o.status] || [o.status, 'b-mute'];
       var terms = o.lines.map(function (l) { return l.term; }).filter(function (t, i, all) { return t && all.indexOf(t) === i; }).join(', ');
-      return '<tr data-f-hall="' + esc(o.hall) + '"><td><b>' + (o.student ? esc(o.student) : 'Not set') + '</b></td><td>' + hallRoom(o) + '</td>' +
+      return '<tr data-f-hall="' + esc(hallName(list, o.hall)) + '"><td><b>' + (o.student ? esc(o.student) : 'Not set') + '</b></td><td>' + hallRoom(o) + '</td>' +
         '<td>' + o.lines.map(function (l) { return esc((l.qty !== 1 ? fmtNum(l.qty) + ' x ' : '') + l.name); }).join('<br>') + '</td><td>' + orNone(o.upgrades) + '</td><td>' + planBadge(o.plan) + '</td>' +
         '<td class="small">' + esc(terms || 'Not set') + '</td><td><b>#' + esc(o.number) + '</b><div class="small muted">' + esc(fmtYmd(o.placed)) + '</div></td><td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td></tr>';
     }).join('');
@@ -2384,6 +2384,22 @@
     var c = /^(completed|collected|delivered)/i.test(st) ? 'b-good' : /^pending/i.test(st) ? 'b-warn' : /^partial/i.test(st) ? 'b-info' : 'b-mute';
     return st ? '<span class="badge sm ' + c + '">' + esc(st) + '</span>' : '<span class="muted small">Not set</span>';
   }
+  // Students type their hall by hand, so one hall comes in several spellings. Names made of the same words are one hall:
+  // "Clinton Hall North", "Clinton NorthHall" and "North Clinton" match. Real misspellings are left as they are.
+  function hallKey(h) {
+    var words = String(h || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/['\u2019.]/g, '').replace(/&/g, ' and ').split(/[^a-z0-9]+/).filter(Boolean);
+    var core = words.filter(function (w) { return !/^(the|halls?|residence|dorm|dormitory)$/.test(w); });
+    return (core.length ? core : words).sort().join(' ');
+  }
+  // The most used spelling of each hall in a list of rows, by key.
+  function hallNames(rows) {
+    if (rows._halls) return rows._halls;
+    var seen = {}, out = {};
+    rows.forEach(function (r) { var h = String(r.hall || '').trim(), k = hallKey(h); if (k) { seen[k] = seen[k] || {}; seen[k][h] = (seen[k][h] || 0) + 1; } });
+    Object.keys(seen).forEach(function (k) { out[k] = Object.keys(seen[k]).sort(function (x, y) { return seen[k][y] - seen[k][x] || (x < y ? -1 : 1); })[0]; });
+    return rows._halls = out;
+  }
+  function hallName(rows, h) { return hallNames(rows)[hallKey(h)] || ''; }
   function hallRoom(r) { return esc([r.hall, r.room].filter(Boolean).join(', ')) || '<span class="muted">Not set</span>'; }
 
   // Rental Refund Plan. Blank means neither the order nor the log says.
@@ -2475,7 +2491,7 @@
       var e = x.edit;
       var note = !e ? '' : e.status === 'pending' ? '<div><span class="badge sm b-info">Saving to Sheet</span></div>'
         : e.status !== 'applied' ? '<div class="small" style="color:var(--bad)">Not saved: ' + esc(e.message || 'the Sheet could not be updated.') + '</div>' : '';
-      return '<tr data-f-hall="' + esc(x.row.hall || '') + '" data-f-by="' + esc(x.row.completedBy || x.row.collectedBy || '') + '">' + t.cols.map(function (c, ci) { return '<td>' + c[1](x.row) + (c[0] === 'Status' ? note : '') + '</td>'; }).join('') +
+      return '<tr data-f-hall="' + esc(hallName(t.rows, x.row.hall)) + '" data-f-by="' + esc(x.row.completedBy || x.row.collectedBy || '') + '">' + t.cols.map(function (c, ci) { return '<td>' + c[1](x.row) + (c[0] === 'Status' ? note : '') + '</td>'; }).join('') +
         (t.editable ? '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-log" data-log="' + id + '" data-i="' + x.i + '" aria-label="Edit this row" title="Edit">' + icon('pencil', 15, 2) + '</button></td>' : '') + '</tr>';
     }).join('') +
       (rows.length > 500 ? '<tr><td colspan="' + cols + '"><div class="small muted">Showing the first 500 of ' + fmtNum(rows.length) + '. Search to narrow it down.</div></td></tr>' : '');
