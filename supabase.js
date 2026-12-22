@@ -310,7 +310,7 @@
     return page(0);
   }
 
-  /** One school's CM Log and Collection Log rows. Staff with the logs cap and Campus Managers. withPay adds Office Use (Managers, Finance). */
+  /** One school's CM Log and Collection Log rows. Staff with the logs cap and Campus Managers. withPay adds Office Use (Super Admins). */
   function loadLogRows(schoolName, withPay) {
     return loadSchools().then(function (schools) {
       var id = schoolIdFor(schoolName, schools);
@@ -1989,15 +1989,15 @@
       var write = p.id ? db().from('profiles').update(row).eq('id', p.id).select('id, email')
         : db().from('profiles').insert(Object.assign({ email: email }, row)).select('id, email');
       return write.then(function (res) {
-        if (res.error) throw fail(res.error, res.error.code === '23505' ? 'That email is already on the team.' : 'Only Managers can change Users and Roles.');
+        if (res.error) throw fail(res.error, res.error.code === '23505' ? 'That email is already on the team.' : 'Only Super Admins can change Users and Roles.');
         if (!res.data.length) throw new Error('That person was not found. Reload and try again.');
         var pid = res.data[0].id;
         // Internal teams with no schools see every school, so the list is cleared for them unless schools were picked.
         return db().from('profile_schools').delete().eq('profile_id', pid).then(function (d) {
-          if (d.error) throw fail(d.error, 'Only Managers can change Users and Roles.');
+          if (d.error) throw fail(d.error, 'Only Super Admins can change Users and Roles.');
           if (!ids.length) return null;
           return db().from('profile_schools').insert(ids.map(function (id) { return { profile_id: pid, school_id: id }; })).then(function (ins) {
-            if (ins.error) throw fail(ins.error, 'Only Managers can change Users and Roles.');
+            if (ins.error) throw fail(ins.error, 'Only Super Admins can change Users and Roles.');
           });
         }).then(function () {
           return logActivity('', 'US', (p.id ? 'Team member updated: ' : 'Team member added: ') + (name || res.data[0].email) + ' (' + p.role + (row.super_admin ? ', Super Admin' : '') + (row.status === 'inactive' ? ', turned off' : '') + ')');

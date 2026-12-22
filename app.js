@@ -1787,7 +1787,7 @@
           function (err) { console.warn('Supabase programs failed', err.detail || err); }));
       }
       if (can('logs') || role() === 'Campus Manager') {
-        work.push(PangiaDB.loadLogRows(name, isManager() || can('finance')).then(function (l) { res.logRows = l; },
+        work.push(PangiaDB.loadLogRows(name, isSuperAdmin()).then(function (l) { res.logRows = l; },
           function (err) { console.warn('Supabase log rows failed', err.detail || err); }));
       }
       if (can('onboarding')) {
@@ -2513,7 +2513,7 @@
   // Staff and Campus Managers on a school page.
   function schoolLogCards(s, lr) {
     if (!lr || (!lr.cm.length && !lr.collection.length && !lr.syncedAt)) return '';
-    var pay = isManager() || can('finance');
+    var pay = isSuperAdmin();
     var edits = useDb() && lr.edits ? lr.edits : null;
     return logTableCard('lg-cm', 'CM Log', lr.cm, LOG_COLS.cm.concat(pay ? LOG_COLS.cmPay : []), { url: s.cmLogUrl, syncedAt: lr.syncedAt, kind: 'cm', edits: edits }) +
       logTableCard('lg-col', 'Collection Log', lr.collection, LOG_COLS.collection, { url: s.collectionLogUrl, syncedAt: lr.syncedAt, kind: 'collection', edits: edits });
@@ -3499,7 +3499,7 @@
 
   function viewTeam() {
     return '<header class="pagehead"><div class="titles"><h1 class="h1">Users and Roles</h1><p class="sub">Who can sign in to Pangia, what they can see, and which schools they cover.</p></div>' +
-      '<button type="button" class="btn primary" data-action="add-person">' + icon('plus', 16, 2) + 'Add a person</button></header>' +
+      (isSuperAdmin() ? '<button type="button" class="btn primary" data-action="add-person">' + icon('plus', 16, 2) + 'Add a person</button>' : '') + '</header>' +
       '<div id="team-body"><div class="skel" style="height:320px"></div></div>';
   }
 
@@ -3520,14 +3520,15 @@
         '<td>' + esc(p.role) + (p.alsoCm && p.role === 'School Admin' ? '<div class="small muted">Also Campus Manager</div>' : '') + (p.superAdmin ? '<div class="small muted">Super Admin</div>' : '') + '</td><td class="small">' + scope + '</td>' +
         '<td class="small">' + (p.signedIn ? 'Yes' : '<span class="muted">Not yet</span>') + '</td>' +
         '<td><span class="badge sm ' + (p.status === 'Active' ? 'b-good' : 'b-mute') + '">' + esc(p.status) + '</span></td>' +
-        '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-person" data-id="' + esc(p.id) + '" title="Edit" aria-label="Edit ' + esc(p.name || p.email) + '">' + icon('pencil', 15, 2) + '</button></td></tr>';
+        (isSuperAdmin() ? '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-person" data-id="' + esc(p.id) + '" title="Edit" aria-label="Edit ' + esc(p.name || p.email) + '">' + icon('pencil', 15, 2) + '</button></td>' : '') + '</tr>';
     }).join('');
-    b.innerHTML = '<section class="tablecard" aria-label="Team"><div class="scroll"><table data-tf="team" data-tf-cols="Role,School@school,Signed in,Status"><thead><tr><th>Person</th><th>Role</th><th>Schools</th><th>Signed in</th><th>Status</th><th></th></tr></thead><tbody>' +
+    b.innerHTML = '<section class="tablecard" aria-label="Team"><div class="scroll"><table data-tf="team" data-tf-cols="Role,School@school,Signed in,Status"><thead><tr><th>Person</th><th>Role</th><th>Schools</th><th>Signed in</th><th>Status</th>' + (isSuperAdmin() ? '<th><span class="sr-only">Edit</span></th>' : '') + '</tr></thead><tbody>' +
       (rows || '<tr><td colspan="6"><div class="empty">No one is on the team yet.</div></td></tr>') + '</tbody></table></div></section>' +
-      '<p class="small muted" style="margin-top:12px">People sign in with the Google account for the email listed here. Until the live site moves to the new system, also add new people to the Users &amp; Roles sheet.</p>';
+      '<p class="small muted" style="margin-top:12px">' + (isSuperAdmin() ? '' : 'Only Super Admins can add people or change roles. ') + 'People sign in with the Google account for the email listed here. Until the live site moves to the new system, also add new people to the Users &amp; Roles sheet.</p>';
   }
 
   function openPersonModal(p) {
+    if (!isSuperAdmin()) return;
     closePalette();
     var v = p || { role: 'Customer Success', status: 'Active', schools: [] };
     var have = {}; (v.schools || []).forEach(function (n) { have[norm(n)] = true; });
@@ -3615,7 +3616,8 @@
     var paid30 = inv.filter(function (i) { return i.status === 'Paid' && i.paidAt && new Date(i.paidAt + 'T12:00:00') >= month; });
     var sum = function (l) { return l.reduce(function (a, i) { return a + i.total; }, 0); };
     var kpi = function (label, value, note, tab) { return '<button type="button" class="kpi kpibtn" data-fintab="' + tab + '"><span class="label">' + esc(label) + '</span><span class="value">' + esc(value) + '</span>' + (note ? '<span class="small muted">' + esc(note) + '</span>' : '') + '</button>'; };
-    var tabs = [['invoices', 'Invoices', inv.filter(function (i) { return i.status !== 'Paid' && i.status !== 'Void'; }).length], ['leases', 'Lease billing', (f.due || []).length], ['tax', 'Sales tax', 0], ['exemptions', 'Tax exemptions', exemptionRows().filter(function (r) { return r.flag; }).length], ['yearend', 'Year-end', 0]];
+    var tabs = [['invoices', 'Invoices', inv.filter(function (i) { return i.status !== 'Paid' && i.status !== 'Void'; }).length], ['leases', 'Lease billing', (f.due || []).length], ['tax', 'Sales tax', 0], ['exemptions', 'Tax exemptions', exemptionRows().filter(function (r) { return r.flag; }).length]].concat(isSuperAdmin() ? [['yearend', 'Year-end', 0]] : []);
+    if (state.finTab === 'yearend' && !isSuperAdmin()) state.finTab = 'invoices';
     var body = state.finTab === 'leases' ? financeLeases() : state.finTab === 'exemptions' ? financeExemptions() : state.finTab === 'tax' ? financeTax() : state.finTab === 'yearend' ? financeYearEnd() : financeInvoices();
     return '<section class="kpis" aria-label="Finance summary">' +
       kpi('Lease invoices to prepare', String((f.due || []).length), (f.due || []).some(function (d) { return d.late; }) ? 'Some are past their bill date' : 'Next 30 days', 'leases') +
@@ -5173,7 +5175,7 @@
       items.push({ group: 'Go to', tag: icon('dollar', 16), label: 'Lease billing', sub: 'Finance', href: '#/finance?tab=leases', raw: true });
       items.push({ group: 'Go to', tag: icon('dollar', 16), label: 'Tax exemptions', sub: 'Finance', href: '#/finance?tab=exemptions', raw: true });
       items.push({ group: 'Go to', tag: icon('dollar', 16), label: 'Sales tax by state', sub: 'Finance', href: '#/finance?tab=tax', raw: true });
-      items.push({ group: 'Go to', tag: icon('dollar', 16), label: 'Year-end summary', sub: 'Finance', href: '#/finance?tab=yearend', raw: true });
+      if (isSuperAdmin()) items.push({ group: 'Go to', tag: icon('dollar', 16), label: 'Year-end summary', sub: 'Finance', href: '#/finance?tab=yearend', raw: true });
     }
     if (can('inventory')) {
       items.push({ group: 'Go to', tag: icon('layers', 16), label: 'Inventory', sub: 'Stock by location', href: '#/inventory', raw: true });
