@@ -120,7 +120,7 @@
       });
       var links = r[3].error ? [] : r[3].data;
       var out = {
-        user: { email: a.email || email, name: a.name || a.email || email, role: roleName, picture: picture || '', alsoCm: !!a.alsoCm },
+        user: { email: a.email || email, name: a.name || a.email || email, role: roleName, picture: picture || '', alsoCm: !!a.alsoCm, superAdmin: !!a.superAdmin },
         caps: caps,
         schools: schools,
         activity: [],
@@ -2009,7 +2009,28 @@
     return FINANCE_ACTIONS[action](payload || {}, appNames);
   }
 
+  /* App activity: events wait in a small queue and go up in batches, so the app never waits on them. */
+  var trackQueue = [], trackTimer = null;
+  function track(kind, name, detail, school) {
+    if (!name) return;
+    trackQueue.push({ at: new Date().toISOString(), kind: kind, name: String(name).slice(0, 60), detail: detail ? String(detail).slice(0, 120) : '', school: school || '' });
+    if (trackQueue.length >= 25) flushTrack();
+    else if (!trackTimer) trackTimer = setTimeout(flushTrack, 8000);
+  }
+  function flushTrack() {
+    clearTimeout(trackTimer); trackTimer = null;
+    if (!trackQueue.length) return;
+    var batch = trackQueue.splice(0, 50);
+    db().rpc('track_events', { p_events: batch }).then(function (r) { if (r.error) console.warn('Activity not saved', r.error.message); }, function () { /* offline: drop it */ });
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushTrack(); });
+  function loadActivity(days) { return rpc('app_activity', { p_days: days }); }
+  function loadPersonActivity(id, days) { return rpc('person_activity', { p_profile: id, p_days: days }); }
+
   window.PangiaDB = {
+    track: track,
+    loadActivity: loadActivity,
+    loadPersonActivity: loadPersonActivity,
     loadLogRows: loadLogRows,
     programsFor: programsFor,
     programInterest: programInterest,

@@ -908,7 +908,7 @@
         invLink +
         (can('finance') ? '<span class="nav-label">Finance</span>' + navLink('#/finance', 'dollar', 'Invoices and tax', r === 'finance') : '') +
         (can('logs') ? logNav : '') + appNav +
-        (useDb() && u.role === 'Manager' ? '<span class="nav-label">Admin</span>' + navLink('#/users-roles', 'users', 'Users and Roles', r === 'team') : '');
+        (useDb() && u.role === 'Manager' ? '<span class="nav-label">Admin</span>' + navLink('#/users-roles', 'users', 'Users and Roles', r === 'team') + (isSuperAdmin() ? navLink('#/activity', 'spark', 'App activity', r === 'activity') : '') : '');
     } else if (u.role === 'Campus Manager') {
       nav = navLink('#/', 'school', 'My schools', r === 'home' || r === 'school') +
         (can('contacts') ? navLink('#/contacts', 'users', 'Contacts', r === 'contacts') : '') +
@@ -962,7 +962,7 @@
       h = h.slice(0, qIndex);
     }
     var parts = h.split('/');
-    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding', 'users-roles', 'messages'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
+    if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding', 'users-roles', 'messages', 'activity'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
     if (parts[0] === 'school' && parts[1]) return { name: 'school', school: decodeURIComponent(parts.slice(1).join('/')), query: query };
     if (parts[0] === 'logs' && LOG_NAMES[parts[1]]) return { name: 'logs', type: parts[1], query: query };
     if (parts[0] === 'schools' && can('directory')) return { name: 'schools', query: query };
@@ -974,6 +974,7 @@
     if (parts[0] === 'inventory' && can('inventory')) return { name: 'inventory', query: query };
     if (parts[0] === 'onboarding' && can('onboarding')) return { name: 'onboarding', query: query };
     if (parts[0] === 'users-roles' && useDb() && isManager()) return { name: 'team', query: query };
+    if (parts[0] === 'activity' && useDb() && isSuperAdmin()) return { name: 'activity', query: query };
     if (parts[0] === 'messages' && canMessage()) return { name: 'messages', school: parts[1] ? decodeURIComponent(parts.slice(1).join('/')) : '', query: query };
     if (parts[0] === 'season' && (can('logs') || can('inventory'))) return { name: 'season', query: query };
     return { name: 'home', query: query };
@@ -1005,6 +1006,7 @@
     else if (route.name === 'season') html = viewSeason(route.query);
     else if (route.name === 'onboarding') html = viewOnboarding();
     else if (route.name === 'team') html = viewTeam();
+    else if (route.name === 'activity') html = viewActivity();
     else if (route.name === 'messages') html = viewMessages(route.school);
     else if (r === 'Manager') html = viewManagerHome();
     else if (isTeam()) html = viewTeamHome();
@@ -1024,8 +1026,10 @@
     if (route.name === 'season') { loadSeason(); startSeasonRefresh(); }
     if (route.name === 'onboarding') loadOnboarding();
     if (route.name === 'team') loadTeamPage();
+    if (route.name === 'activity') loadActivityPage();
     if (route.name === 'messages') loadMessagesPage(route.school);
     if (route.name === 'home' && r === 'School Admin' && useDb()) loadPortal();
+    trackView(route);
     maybeWelcome();
     if (route.name === 'inventory') loadInventory(true).then(paintInventory).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#inv-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
     if (route.name === 'finance') loadFinance(true).then(paintFinance).catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#fin-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
@@ -1195,6 +1199,208 @@
     window.removeEventListener('resize', placeTour);
     window.removeEventListener('scroll', placeTour, true);
     if (t && t.back && t.back.focus && document.contains(t.back)) t.back.focus({ preventScroll: true });
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* App activity: what gets recorded (page and action names only)    */
+  /* ---------------------------------------------------------------- */
+
+  var TRACK_SKIP = ['act-days', 'act-person', 'palette-bg', 'modal-bg', 'tour-next', 'tour-back', 'close-modal', 'portal-tab', 'welcome-enter', 'tour-end'];
+  function trackEv(kind, name, detail, school) {
+    if (!useDb() || !window.PangiaDB || !PangiaDB.track) return;
+    try { PangiaDB.track(kind, name, detail, school); } catch (e) { /* never block the app */ }
+  }
+  function trackSchool(route) {
+    if (role() === 'School Admin') return (state.data.schools[0] || {}).name || '';
+    return route && route.school ? route.school : '';
+  }
+  function trackView(route) {
+    var name = route.name === 'logs' ? 'logs:' + route.type : route.name === 'home' && role() === 'School Admin' ? 'portal' : route.name;
+    if (name === state.lastView && route.school === state.lastViewSchool) return;
+    state.lastView = name; state.lastViewSchool = route.school;
+    var first = false;
+    try { first = !sessionStorage.getItem('pangia_seen'); sessionStorage.setItem('pangia_seen', '1'); } catch (e) { /* private mode */ }
+    if (first) trackEv('signin', 'signin', '', trackSchool(route));
+    trackEv('view', name, '', trackSchool(route));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* App activity (Super Admins): who uses Pangia, and for what       */
+  /* ---------------------------------------------------------------- */
+
+  function isSuperAdmin() { return !!(state.data && state.data.user.superAdmin && role() === 'Manager'); }
+
+  var ACT_PAGES = { home: 'Home', schools: 'Schools', school: 'A school page', contracts: 'Contracts', contacts: 'Contacts', map: 'Map', assets: 'Asset Library',
+    finance: 'Invoices and tax', inventory: 'Inventory', season: 'Season board', onboarding: 'Onboarding', team: 'Users and Roles', messages: 'Messages',
+    activity: 'App activity', lost: 'A missing page', 'logs:cm': 'CM Logs', 'logs:delivery': 'Delivery Logs', 'logs:collection': 'Collection Logs',
+    portal: 'School portal', 'portal:overview': 'Portal: Overview', 'portal:season': 'Portal: Deliveries and pickups', 'portal:programs': 'Portal: Programs',
+    'portal:invoices': 'Portal: Invoices', 'portal:messages': 'Portal: Messages', 'portal:info': 'Portal: School info' };
+  var ACT_DOES = { signin: 'Signed in', theme: 'Changed light or dark mode', signout: 'Signed out', tour: 'Took the tour', palette: 'Opened search', refresh: 'Refreshed the directory',
+    'portal-jump': 'Clicked a portal number', 'program-interest': 'Said they\'re interested in a program', 'program-more': 'Read about a program', 'rentals-csv': 'Downloaded the rentals list',
+    'edit-log': 'Opened a log row', 'copy-emails': 'Copied emails', 'copy-link': 'Copied a link', copy: 'Copied a value', 'customize-home': 'Customized Home', 'home-save': 'Saved Home layout',
+    'new-invoice': 'Started an invoice', 'edit-invoice': 'Opened an invoice', 'inv-status': 'Changed an invoice status', 'prepare-lease': 'Prepared lease invoices', 'export-qb': 'Exported to QuickBooks',
+    'export-tax': 'Exported tax', 'export-ye': 'Exported year-end', 'export-restock': 'Exported the restock plan', 'export-ship': 'Exported shipments', 'file-period': 'Filed a tax period', unfile: 'Undid a tax filing',
+    'log-shipment': 'Logged a shipment', 'edit-shipment': 'Opened a shipment', 'del-shipment': 'Deleted a shipment', 'add-contact': 'Started a contact', 'edit-contact': 'Opened a contact',
+    'add-person': 'Started adding a person', 'edit-person': 'Opened a person', 'add-asset': 'Started a library file', 'edit-asset': 'Opened a library file', 'ob-start': 'Started onboarding', 'ob-stop': 'Stopped onboarding',
+    'sync-sales': 'Synced sales', undo: 'Undid a change', 'edit-terms': 'Opened billing terms', 'add-product': 'Started a product', 'edit-product': 'Opened a product', 'add-storage': 'Started a storage location',
+    'edit-storage': 'Opened a storage location', 'month-close': 'Closed a month',
+    'save:msg-form': 'Sent a message', 'save:reg-form': 'Saved school info', 'save:contact-modal-form': 'Saved a contact', 'save:person-form': 'Saved a person', 'save:invoice-form': 'Saved an invoice',
+    'save:log-edit-form': 'Saved a log change', 'save:contract-form': 'Saved a contract', 'save:contract-edit': 'Saved contract dates', 'save:shipment-form': 'Saved a shipment', 'save:product-form': 'Saved a product',
+    'save:asset-modal-form': 'Saved a library file', 'save:brand-form': 'Saved a logo or color', 'save:terms-form': 'Saved billing terms', 'save:filing-form': 'Saved a tax filing', 'save:storage-modal-form': 'Saved a storage location',
+    'save:addon-form': 'Saved add-on counts', 'save:exemption-form': 'Saved a tax exemption', 'save:link-form': 'Saved an app link' };
+  var ACT_ROLES = { manager: 'Manager', customer_success: 'Customer Success', sales: 'Sales', finance: 'Finance', on_field: 'On-Field', campus_manager: 'Campus Manager', school_admin: 'School Admin' };
+  var ACT_PERIODS = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
+
+  function actPage(n) { return ACT_PAGES[n] || String(n || '').replace(/^portal:/, 'Portal: ').replace(/[-_:]/g, ' '); }
+  function actDo(n) { if (ACT_DOES[n]) return ACT_DOES[n]; var s = String(n || '').replace(/^save:/, 'Saved ').replace(/-form$/, '').replace(/[-_]/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function actRole(r) { return ACT_ROLES[r] || r || ''; }
+  function actLine(e) {
+    if (e.kind === 'signin') return 'signed in';
+    if (e.kind === 'view') return 'opened <b>' + esc(actPage(e.what)) + '</b>';
+    var t = actDo(e.what);
+    return esc(t.charAt(0).toLowerCase() + t.slice(1));
+  }
+
+  function viewActivity() {
+    var days = state.actDays || 7;
+    return '<header class="pagehead"><div class="titles"><h1 class="h1">App activity</h1><p class="sub">Who is using Pangia, and what they use it for. Only Super Admins see this page.</p></div>' +
+      '<div class="segbar" role="group" aria-label="Period">' + ACT_PERIODS.map(function (p) {
+        return '<button type="button" class="seg" data-action="act-days" data-days="' + p[0] + '" aria-pressed="' + (days === p[0]) + '">' + p[1] + '</button>';
+      }).join('') + '</div></header>' +
+      '<div id="act-body"><div class="kpis"><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div></div>' +
+      '<div class="skel" style="height:360px;margin-top:16px"></div></div>';
+  }
+
+  function loadActivityPage() {
+    var days = state.actDays || 7;
+    return PangiaDB.loadActivity(days).then(function (a) { state.act = a; state.actFor = days; paintActivity(); }, function (err) {
+      var b = $('#act-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
+    });
+  }
+
+  function actBars(list, label, max) {
+    if (!list.length) return '<div class="empty">Nothing yet in this period.</div>';
+    var top = Math.max.apply(null, list.map(function (x) { return x.n; }).concat([1]));
+    return '<ol class="act-bars">' + list.slice(0, max || 8).map(function (x) {
+      return '<li><span class="act-bar-name">' + esc(label(x.name)) + '</span><span class="act-bar-track"><i style="width:' + Math.max(3, Math.round(x.n / top * 100)) + '%"></i></span>' +
+        '<span class="act-bar-n">' + fmtNum(x.n) + '<small>' + x.people + (x.people === 1 ? ' person' : ' people') + '</small></span></li>';
+    }).join('') + '</ol>';
+  }
+
+  // Monday to Sunday, 6 am to 11 pm Eastern. Darker cells mean busier hours.
+  function actHeat(hours) {
+    var grid = {}, top = 1;
+    hours.forEach(function (h) { grid[h.dow + ':' + h.hour] = h.n; top = Math.max(top, h.n); });
+    var days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    var hrs = []; for (var h = 6; h <= 23; h++) hrs.push(h);
+    var lab = function (h) { return h === 12 ? '12p' : h > 12 ? (h - 12) + 'p' : h + 'a'; };
+    var busiest = null;
+    hours.forEach(function (x) { if (!busiest || x.n > busiest.n) busiest = x; });
+    return '<div class="act-heat" role="img" aria-label="Activity by day and hour' + (busiest ? '. Busiest: ' + days[busiest.dow - 1] + ' at ' + lab(busiest.hour) : '') + '">' +
+      '<span></span>' + hrs.map(function (h) { return '<span class="act-heat-h">' + (h % 3 === 0 ? lab(h) : '') + '</span>'; }).join('') +
+      days.map(function (d, i) {
+        return '<span class="act-heat-d">' + d + '</span>' + hrs.map(function (h) {
+          var n = grid[(i + 1) + ':' + h] || 0;
+          return '<i style="--a:' + (n ? (0.15 + 0.85 * n / top).toFixed(2) : 0) + '" title="' + d + ' ' + lab(h) + ': ' + n + (n === 1 ? ' event' : ' events') + '"></i>';
+        }).join('');
+      }).join('') + '</div>' +
+      (busiest ? '<p class="small muted" style="margin-top:10px">Busiest hour: <b>' + days[busiest.dow - 1] + ' around ' + lab(busiest.hour) + '</b> (Eastern).</p>' : '');
+  }
+
+  function actDaily(daily, days) {
+    if (days <= 1 || !daily.length) return '';
+    var map = {}; daily.forEach(function (d) { map[d.day] = d; });
+    var out = [], top = 1;
+    for (var i = days - 1; i >= 0; i--) {
+      var dt = new Date(Date.now() - i * 86400000);
+      var key = dt.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      var v = map[key] || { people: 0, events: 0 };
+      top = Math.max(top, v.people);
+      out.push({ key: key, d: dt, people: v.people, events: v.events });
+    }
+    return '<section class="card"><div class="card-head"><h2>People active each day</h2><span class="hint">Eastern time</span></div>' +
+      '<div class="act-daily" style="--n:' + out.length + '">' + out.map(function (x) {
+        return '<span title="' + esc(fmtDate(x.key, { weekday: 'short', month: 'short', day: 'numeric' })) + ': ' + x.people + (x.people === 1 ? ' person' : ' people') + ', ' + x.events + ' events"><i style="height:' + (x.people ? Math.max(6, Math.round(x.people / top * 100)) : 2) + '%"></i></span>';
+      }).join('') + '</div>' +
+      '<div class="act-daily-axis small muted"><span>' + esc(fmtDate(out[0].key, { month: 'short', day: 'numeric' })) + '</span><span>Today</span></div></section>';
+  }
+
+  function paintActivity() {
+    var b = $('#act-body'), a = state.act;
+    if (!b || !a || parseRoute().name !== 'activity') return;
+    var days = state.actFor || 7, t = a.totals || {};
+    var period = days <= 1 ? 'today' : 'in the last ' + days + ' days';
+    var kpi = function (label, value, note) { return '<div class="kpi"><span class="label">' + esc(label) + '</span><span class="value">' + fmtNum(value || 0) + '</span><span class="small muted">' + esc(note) + '</span></div>'; };
+    var html = '<section class="kpis" aria-label="Summary">' +
+      kpi('People active', t.people, 'used Pangia ' + period) + kpi('Pages opened', t.views, 'across every page and tab') +
+      kpi('Things done', t.actions, 'saves, edits, messages and exports') + kpi('School staff active', t.schoolPeople, 'School Admins and Campus Managers') + '</section>';
+
+    // Who's using it
+    var people = a.people || [];
+    var maxDays = Math.max(1, Math.min(days, 30));
+    var rows = people.map(function (p) {
+      var mostly = [p.topPage ? actPage(p.topPage) : '', p.topAction ? actDo(p.topAction) : ''].filter(Boolean);
+      return '<tr class="clickrow" data-action="act-person" data-id="' + esc(p.id) + '" tabindex="0">' +
+        '<td><div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(p.name)) + '</span><div><b>' + esc(p.name) + '</b><div class="small muted">' + esc(actRole(p.role)) + (p.schools ? ' · ' + esc(p.schools.length > 40 ? p.schools.slice(0, 40) + '...' : p.schools) : '') + '</div></div></div></td>' +
+        '<td class="small" style="white-space:nowrap">' + esc(relTime(p.last)) + '</td>' +
+        (days > 1 ? '<td style="white-space:nowrap"><span class="act-days" title="Active ' + p.days + ' of ' + maxDays + ' days"><i style="width:' + Math.round(Math.min(1, p.days / maxDays) * 100) + '%"></i></span><span class="small muted"> ' + p.days + (p.days === 1 ? ' day' : ' days') + '</span></td>' : '') +
+        '<td class="num">' + fmtNum(p.views) + '</td><td class="num">' + fmtNum(p.actions) + '</td>' +
+        '<td class="small">' + (mostly.length ? esc(mostly.join(', ')) : '<span class="muted">Just looking</span>') + '</td></tr>';
+    }).join('');
+    html += '<section class="tablecard" aria-labelledby="act-who-h" style="margin-top:20px"><div class="card-head" style="padding:18px 20px 0"><h2 id="act-who-h">Who\'s using Pangia</h2><span class="hint">Click anyone to see what they did</span></div>' +
+      '<div class="scroll"><table><thead><tr><th>Person</th><th>Last seen</th>' + (days > 1 ? '<th>Active days</th>' : '') + '<th class="num">Pages</th><th class="num">Actions</th><th>Mostly</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="6"><div class="empty">No one has used Pangia ' + esc(period) + ' yet. Activity is recorded from Dec 21, 2026.</div></td></tr>') + '</tbody></table></div></section>';
+
+    html += '<div class="grid-2" style="margin-top:16px">' + actDaily(a.daily || [], days) +
+      '<section class="card"><div class="card-head"><h2>By role</h2></div>' + actBars((a.roles || []).map(function (r) { return { name: r.role, n: r.events, people: r.people }; }), actRole) + '</section>' +
+      '<section class="card"><div class="card-head"><h2>Most opened pages</h2></div>' + actBars(a.pages || [], actPage) + '</section>' +
+      '<section class="card"><div class="card-head"><h2>What people do most</h2></div>' + actBars(a.actions || [], actDo) + '</section>' +
+      '<section class="card"><div class="card-head"><h2>When people use it</h2><span class="hint">Eastern time</span></div>' + actHeat(a.hours || []) + '</section>' +
+      '<section class="card"><div class="card-head"><h2>Schools with the most activity</h2></div>' + actBars((a.schools || []).map(function (s) { return { name: s.name, n: s.events, people: s.people }; }), function (n) { return n; }) + '</section>' +
+      '</div>';
+
+    // Gone quiet and the live feed
+    var quiet = a.quiet || [];
+    html += '<div class="grid-2" style="margin-top:16px">' +
+      '<section class="card"><div class="card-head"><h2>Gone quiet</h2><span class="hint">No activity in 14 days</span></div>' +
+      (quiet.length ? '<ul class="act-quiet">' + quiet.slice(0, 30).map(function (q) {
+        return '<li><span class="avatar">' + esc(initials(q.name)) + '</span><div><b>' + esc(q.name) + '</b><div class="small muted">' + esc(actRole(q.role)) + (q.schools ? ' · ' + esc(q.schools.length > 40 ? q.schools.slice(0, 40) + '...' : q.schools) : '') + '</div></div>' +
+          '<span class="badge sm ' + (q.last ? 'b-warn' : 'b-mute') + '">' + (q.last ? 'Last seen ' + esc(relTime(q.last)) : q.signedUp ? 'No activity yet' : 'Never signed in') + '</span></li>';
+      }).join('') + '</ul>' + (quiet.length > 30 ? '<p class="small muted">And ' + (quiet.length - 30) + ' more.</p>' : '') : '<div class="empty">Everyone has been active in the last 14 days.</div>') + '</section>' +
+      '<section class="card"><div class="card-head"><h2>Live feed</h2><span class="hint">The latest 60</span></div>' +
+      ((a.feed || []).length ? '<ol class="act-feed">' + a.feed.map(function (e) {
+        return '<li><span class="act-dot k-' + esc(e.kind) + '"></span><div><b>' + esc(e.name) + '</b> ' + actLine(e) + (e.school ? ' <span class="muted">at ' + esc(e.school) + '</span>' : '') +
+          '<div class="small muted">' + esc(relTime(e.at)) + ' · ' + esc(actRole(e.role)) + '</div></div></li>';
+      }).join('') + '</ol>' : '<div class="empty">Nothing yet in this period.</div>') + '</section></div>';
+    b.innerHTML = html;
+  }
+
+  function openPersonActivity(id) {
+    var p = ((state.act || {}).people || []).filter(function (x) { return x.id === id; })[0];
+    if (!p) return;
+    var days = state.actFor || 7;
+    closePalette();
+    state.modal = true;
+    $('#palette-root').innerHTML = '<div class="overlay" data-action="modal-bg"><div class="modal act-modal" role="dialog" aria-modal="true" aria-labelledby="ap-h">' +
+      '<div class="card-head"><div class="row" style="gap:12px;flex-wrap:nowrap"><span class="avatar" style="width:42px;height:42px;font-size:14px">' + esc(initials(p.name)) + '</span><div><h2 id="ap-h" style="font-size:19px">' + esc(p.name) + '</h2>' +
+      '<div class="small muted">' + esc(actRole(p.role)) + (p.schools ? ' · ' + esc(p.schools) : '') + '</div></div></div>' +
+      '<button type="button" class="copybtn" data-action="close-modal" aria-label="Close">' + icon('x', 18, 2) + '</button></div>' +
+      '<div class="act-mini"><div><b>' + esc(relTime(p.last)) + '</b><span>Last seen</span></div><div><b>' + p.days + '</b><span>' + (p.days === 1 ? 'Day' : 'Days') + ' active</span></div><div><b>' + fmtNum(p.views) + '</b><span>Pages opened</span></div><div><b>' + fmtNum(p.actions) + '</b><span>Things done</span></div></div>' +
+      '<div id="ap-body"><div class="skel" style="height:240px"></div></div></div></div>';
+    PangiaDB.loadPersonActivity(id, days).then(function (d) {
+      var box = $('#ap-body'); if (!box) return;
+      var simple = function (list, label) { return actBars(list.map(function (x) { return { name: x.name, n: x.n, people: 1 }; }), label, 6).replace(/<small>1 person<\/small>/g, ''); };
+      var lastDay = '';
+      box.innerHTML = '<div class="grid-2" style="gap:14px"><div><h3 class="act-sub">Pages they open</h3>' + simple(d.pages || [], actPage) + '</div><div><h3 class="act-sub">What they do</h3>' + simple(d.actions || [], actDo) + '</div></div>' +
+        '<h3 class="act-sub" style="margin-top:18px">Timeline</h3>' +
+        ((d.feed || []).length ? '<ol class="act-feed act-timeline">' + d.feed.map(function (e) {
+          var day = fmtDate(e.at, { weekday: 'long', month: 'short', day: 'numeric' });
+          var headr = day !== lastDay ? '<li class="act-day">' + esc(day) + '</li>' : '';
+          lastDay = day;
+          return headr + '<li><span class="act-dot k-' + esc(e.kind) + '"></span><div>' + actLine(e).replace(/^./, function (c) { return c.toUpperCase(); }) + (e.school ? ' <span class="muted">at ' + esc(e.school) + '</span>' : '') +
+            '<div class="small muted">' + esc(toDate(e.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) + '</div></div></li>';
+        }).join('') + '</ol>' : '<div class="empty">Nothing recorded yet.</div>');
+    }, function (err) { var box = $('#ap-body'); if (box) box.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; });
   }
   /* ---------------------------------------------------------------- */
   /* Shared view pieces                                               */
@@ -1836,6 +2042,7 @@
   function portalTab(id, focus) {
     var tab = document.getElementById('ptt-' + id);
     if (!tab || tab.hidden) return;
+    if (!state.tour) trackEv('view', 'portal:' + id, '', trackSchool());
     PORTAL_TABS.forEach(function (x) {
       var b = document.getElementById('ptt-' + x[0]), p = document.getElementById('ptp-' + x[0]);
       var on = x[0] === id;
@@ -4688,6 +4895,7 @@
   /* ---------------------------------------------------------------- */
 
   function doAction(name, el) {
+    if (TRACK_SKIP.indexOf(name) === -1) trackEv('action', name, '', (el && el.getAttribute('data-school')) || trackSchool(parseRoute()));
     if (name === 'theme') { toggleTheme(); if (state.palette.open) paintPalette(); return; }
     if (name === 'signout') return signOut();
     if (name === 'retry') return boot();
@@ -4717,6 +4925,8 @@
     if (name === 'portal-jump' && el) return portalJump(el.getAttribute('data-target'));
     if (name === 'portal-tab' && el) return portalTab(el.getAttribute('data-tab'));
     if (name === 'welcome-enter') return enterPangia();
+    if (name === 'act-days' && el) { state.actDays = Number(el.getAttribute('data-days')) || 7; document.querySelectorAll('[data-action="act-days"]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === el)); }); var ab = $('#act-body'); if (ab) ab.style.opacity = '.5'; return loadActivityPage().then(function () { var ab2 = $('#act-body'); if (ab2) ab2.style.opacity = ''; }); }
+    if (name === 'act-person' && el) return openPersonActivity(el.getAttribute('data-id'));
     if (name === 'tour') { closePalette(); return showWelcome(); }
     if (name === 'tour-next') return tourMove(1);
     if (name === 'tour-back') return tourMove(-1);
@@ -5054,6 +5264,7 @@
 
   document.addEventListener('submit', function (e) {
     var form = e.target;
+    trackEv('action', 'save:' + (form.id || String(form.className).split(' ')[0] || 'form'), '', trackSchool(parseRoute()));
     if (form.id === 'brand-form') { e.preventDefault(); return saveBrand(form); }
     if (form.id === 'invoice-form') {
       e.preventDefault();
