@@ -3515,7 +3515,7 @@
         : '<span class="muted">' + (p.role === 'Campus Manager' || p.role === 'School Admin' ? 'None picked' : 'All schools') + '</span>';
       return '<tr' + (p.status === 'Inactive' ? ' class="inactive"' : '') + '><td><b>' + esc(p.name || p.email) + '</b>' + (p.me ? ' <span class="chip">You</span>' : '') +
         (p.name ? '<div class="small muted">' + esc(p.email) + '</div>' : '') + '</td>' +
-        '<td>' + esc(p.role) + (p.alsoCm && p.role === 'School Admin' ? '<div class="small muted">Also Campus Manager</div>' : '') + '</td><td class="small">' + scope + '</td>' +
+        '<td>' + esc(p.role) + (p.alsoCm && p.role === 'School Admin' ? '<div class="small muted">Also Campus Manager</div>' : '') + (p.superAdmin ? '<div class="small muted">Super Admin</div>' : '') + '</td><td class="small">' + scope + '</td>' +
         '<td class="small">' + (p.signedIn ? 'Yes' : '<span class="muted">Not yet</span>') + '</td>' +
         '<td><span class="badge sm ' + (p.status === 'Active' ? 'b-good' : 'b-mute') + '">' + esc(p.status) + '</span></td>' +
         '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-person" data-id="' + esc(p.id) + '" title="Edit" aria-label="Edit ' + esc(p.name || p.email) + '">' + icon('pencil', 15, 2) + '</button></td></tr>';
@@ -3544,6 +3544,8 @@
         ['Active', 'Inactive'].map(function (s) { return '<option' + (s === v.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></div>' : '') +
       '<div class="field full" id="pm-alsocm-wrap"' + (v.role === 'School Admin' ? '' : ' hidden') + '><label class="checkline"><input type="checkbox" id="pm-alsocm" name="alsoCm"' + (v.alsoCm ? ' checked' : '') + '> Also the Campus Manager for these schools</label>' +
         '<span class="small muted">They can edit the CM Log and Collection Log, see student details on them, and get the Google Sheets.</span></div>' +
+      (isSuperAdmin() ? '<div class="field full" id="pm-super-wrap"' + (v.role === 'Manager' ? '' : ' hidden') + '><label class="checkline"><input type="checkbox" id="pm-super" name="superAdmin"' + (v.superAdmin ? ' checked' : '') + (p && p.me ? ' disabled' : '') + '> Super Admin</label>' +
+        '<span class="small muted">' + (p && p.me ? 'You can\'t remove your own Super Admin access.' : 'Also sees App activity: who uses Pangia and what they do. Only Super Admins can change this.') + '</span></div>' : '') +
       '<div class="field full"><span class="legend-title" style="margin-bottom:4px">Schools</span>' +
       '<input type="search" id="pm-filter" placeholder="Filter schools" autocomplete="off" aria-label="Filter schools" style="margin-bottom:6px">' +
       '<div id="pm-schools" style="max-height:220px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 12px">' +
@@ -3561,6 +3563,8 @@
     if (!r || !h) return;
     var w = $('#pm-alsocm-wrap');
     if (w) w.hidden = r.value !== 'School Admin';
+    var sw = $('#pm-super-wrap');
+    if (sw) sw.hidden = r.value !== 'Manager';
     h.textContent = r.value === 'Campus Manager' || r.value === 'School Admin' ? 'Pick the schools this person covers. They only see these schools.'
       : r.value === 'Manager' ? 'Managers see every school.' : 'Leave all unchecked to see every school, or pick schools to limit what they see.';
   }
@@ -5579,7 +5583,7 @@
     if (form.id === 'person-form') {
       e.preventDefault();
       var pe = form.elements;
-      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active', alsoCm: !!(pe.alsoCm && pe.alsoCm.checked),
+      var pp = { id: form.getAttribute('data-id'), name: pe.name.value.trim(), email: pe.email.value.trim(), phone: pe.phone.value.trim(), role: pe.role.value, status: pe.status ? pe.status.value : 'Active', alsoCm: !!(pe.alsoCm && pe.alsoCm.checked), superAdmin: pe.superAdmin ? (pe.superAdmin.disabled ? true : pe.superAdmin.checked) : undefined,
         schools: Array.prototype.slice.call(form.querySelectorAll('input[name="schools"]:checked')).map(function (i) { return i.value; }) };
       var pbtn = form.querySelector('[type="submit"]');
       pbtn.disabled = true; pbtn.textContent = 'Saving...';

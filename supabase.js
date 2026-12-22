@@ -1940,7 +1940,7 @@
 
   function loadTeam(appNames) {
     return Promise.all([
-      db().from('profiles').select('id, user_id, email, full_name, phone, portal_contact, portal_title, role, status, also_cm, created_at, updated_at'),
+      db().from('profiles').select('id, user_id, email, full_name, phone, portal_contact, portal_title, role, status, also_cm, super_admin, created_at, updated_at'),
       db().from('profile_schools').select('profile_id, school_id'),
       loadSchools(), userId()
     ]).then(function (r) {
@@ -1951,7 +1951,7 @@
       var scope = {};
       r[1].data.forEach(function (x) { if (nameOf[x.school_id]) (scope[x.profile_id] = scope[x.profile_id] || []).push(nameOf[x.school_id]); });
       return r[0].data.map(function (p) {
-        return { id: p.id, email: p.email, name: p.full_name || '', phone: p.phone || '', portalContact: !!p.portal_contact, portalTitle: p.portal_title || '', alsoCm: !!p.also_cm, role: TEAM_ROLE_NAMES[p.role] || p.role, status: p.status === 'active' ? 'Active' : 'Inactive',
+        return { id: p.id, email: p.email, name: p.full_name || '', phone: p.phone || '', portalContact: !!p.portal_contact, portalTitle: p.portal_title || '', alsoCm: !!p.also_cm, superAdmin: p.role === 'manager' && !!p.super_admin, role: TEAM_ROLE_NAMES[p.role] || p.role, status: p.status === 'active' ? 'Active' : 'Inactive',
           schools: (scope[p.id] || []).sort(), signedIn: !!p.user_id, me: !!p.user_id && p.user_id === r[3], addedAt: p.created_at, updatedAt: p.updated_at };
       }).sort(function (a, b) { return (a.status === b.status ? 0 : a.status === 'Active' ? -1 : 1) || a.role.localeCompare(b.role) || (a.name || a.email).localeCompare(b.name || b.email); });
     });
@@ -1981,6 +1981,11 @@
         if (ids.indexOf(sid) === -1) ids.push(sid);
       }
       var row = { full_name: name || null, phone: phone, role: role, also_cm: role === 'school_admin' && !!p.alsoCm, status: p.status === 'Inactive' ? 'inactive' : 'active' };
+      // Only sent when a Super Admin is editing; the database refuses it from anyone else.
+      if (typeof p.superAdmin === 'boolean') {
+        if (p.id && me && me.id === p.id && !p.superAdmin) throw new Error('You cannot remove your own Super Admin access.');
+        row.super_admin = role === 'manager' && p.superAdmin;
+      }
       var write = p.id ? db().from('profiles').update(row).eq('id', p.id).select('id, email')
         : db().from('profiles').insert(Object.assign({ email: email }, row)).select('id, email');
       return write.then(function (res) {
@@ -1995,7 +2000,7 @@
             if (ins.error) throw fail(ins.error, 'Only Managers can change Users and Roles.');
           });
         }).then(function () {
-          return logActivity('', 'US', (p.id ? 'Team member updated: ' : 'Team member added: ') + (name || res.data[0].email) + ' (' + p.role + (row.status === 'inactive' ? ', turned off' : '') + ')');
+          return logActivity('', 'US', (p.id ? 'Team member updated: ' : 'Team member added: ') + (name || res.data[0].email) + ' (' + p.role + (row.super_admin ? ', Super Admin' : '') + (row.status === 'inactive' ? ', turned off' : '') + ')');
         }).then(function () { return loadTeam(appNames); });
       });
     });
