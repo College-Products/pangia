@@ -2025,11 +2025,13 @@
   }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushTrack(); });
   function loadActivity(days) { return rpc('app_activity', { p_days: days }); }
+  function seasonForecast(run) { return rpc('season_forecast', { p_run: run }); }
   function loadPersonActivity(id, days) { return rpc('person_activity', { p_profile: id, p_days: days }); }
 
   window.PangiaDB = {
     track: track,
     loadActivity: loadActivity,
+    seasonForecast: seasonForecast,
     loadPersonActivity: loadPersonActivity,
     loadLogRows: loadLogRows,
     programsFor: programsFor,
@@ -2050,6 +2052,7 @@
     onboardingList: onboardingList,
     saveOnboarding: saveOnboarding,
     loadActivity: loadActivity,
+    seasonForecast: seasonForecast,
     loadTeam: loadTeam,
     loadSchoolLogs: loadSchoolLogs,
     sendSignInLink: sendSignInLink,

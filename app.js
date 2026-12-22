@@ -4576,11 +4576,12 @@
   function viewSeason(query) {
     state.seasonMode = query.mode === 'collection' ? defaultSeasonMode() : (query.mode || state.seasonMode || defaultSeasonMode());
     return '<header class="pagehead"><div class="titles"><h1 class="h1">Season board</h1><p class="sub">Live delivery and collection progress for every rental school, from WooCommerce order statuses.</p></div>' +
-      '<div class="segbar" role="group" aria-label="Season">' + [['delivery', 'Deliveries'], ['fall', 'Fall collection'], ['spring', 'Spring collection']].map(function (x) { return '<button type="button" class="seg" data-seasonmode="' + x[0] + '" aria-pressed="' + (state.seasonMode === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div></header>' +
+      '<div class="segbar" role="group" aria-label="Season">' + [['delivery', 'Deliveries'], ['fall', 'Fall collection'], ['spring', 'Spring collection']].concat(can('directory') && useDb() ? [['forecast', 'Forecast']] : []).map(function (x) { return '<button type="button" class="seg" data-seasonmode="' + x[0] + '" aria-pressed="' + (state.seasonMode === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div></header>' +
       '<div id="season-body"><div class="kpis"><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div></div><div class="skel" style="height:420px;margin-top:20px"></div></div>';
   }
 
   function loadSeason() {
+    if (state.seasonMode === 'forecast') { if (!can('directory') || !useDb()) state.seasonMode = defaultSeasonMode(); else return loadForecast(); }
     return seasonApi().then(function (r) { state.season = r; paintSeason(); })
       .catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#season-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
   }
@@ -4618,12 +4619,198 @@
     countUp(b);
   }
 
+
+  /* ---------------------------------------------------------------- */
+  /* Season board forecast: real pace from the logs, and who is behind */
+  /* ---------------------------------------------------------------- */
+
+  var FC_ORDER = { Behind: 0, Stalled: 1, 'Not started': 2, 'At risk': 3, 'On track': 4, Done: 5 };
+  var FC_BADGE = { Behind: 'b-bad', Stalled: 'b-bad', 'Not started': 'b-warn', 'At risk': 'b-warn', 'On track': 'b-good', Done: 'b-mute' };
+
+  function ymdNum(s) { var p = String(s).split('-'); return Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000; }
+  function numYmd(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
+  function fcDefaultRun() { var m = new Date().getMonth(); return m >= 9 || m === 0 ? 'Fall' : 'AY'; }
+  // Fall pickups aim to finish by Dec 22; year-long pickups by May 15. A manager can change it, and it is remembered on this browser.
+  function fcTarget(run, today) {
+    var saved = null;
+    try { saved = localStorage.getItem('pangia_fc_target_' + run); } catch (e) { /* private mode */ }
+    if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) return saved;
+    var y = +today.slice(0, 4), m = +today.slice(5, 7);
+    return run === 'Fall' ? (m <= 2 ? y - 1 : y) + '-12-22' : (m >= 7 ? y + 1 : y) + '-05-15';
+  }
+
+  // Pace is pickups per calendar day over the last 14 days (or since the first pickup, if that is sooner).
+  function fcCalc(total, collected, dayRows, today, target, first, last) {
+    var t = ymdNum(today), pending = total - collected;
+    var span = first ? Math.max(1, Math.min(14, t - ymdNum(first) + 1)) : 14;
+    var recent = 0, week = 0;
+    dayRows.forEach(function (r) { var d = ymdNum(r.d); if (d > t - span) recent += r.n; if (d > t - 7) week += r.n; });
+    var rate = recent / span;
+    var left = ymdNum(target) - t;
+    var needed = pending ? (left > 0 ? pending / left : null) : 0;
+    var predicted = !pending ? last : rate > 0 ? numYmd(t + Math.ceil(pending / rate)) : null;
+    var late = predicted ? ymdNum(predicted) - ymdNum(target) : null;
+    var state;
+    if (!pending) state = 'Done';
+    else if (!collected) state = left <= 7 ? 'Behind' : 'Not started';
+    else if (last && t - ymdNum(last) > 7) state = 'Stalled';
+    else if (late > 0 || left <= 0) state = 'Behind';
+    else if (late > -3 || (needed && rate < needed)) state = 'At risk';
+    else state = 'On track';
+    return { total: total, collected: collected, pending: pending, rate: rate, week: week, needed: needed, predicted: predicted, late: late, left: left, state: state,
+      pct: total ? Math.round(collected / total * 100) : 0 };
+  }
+
+  function fcPace(n) { return n == null ? '' : n >= 10 ? Math.round(n) : (Math.round(n * 10) / 10); }
+
+  function loadForecast() {
+    state.fcRun = state.fcRun || fcDefaultRun();
+    return PangiaDB.seasonForecast(state.fcRun).then(function (f) { state.fc = f; paintForecast(); }, function (err) {
+      var b = $('#season-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
+    });
+  }
+
+  // Burn-up: pickups so far, the projected line to the finish, and the target date.
+  function fcChart(f, all, target, today) {
+    var total = all.total;
+    if (!total) return '';
+    var byDay = {};
+    f.days.forEach(function (r) { byDay[r.d] = (byDay[r.d] || 0) + r.n; });
+    var keys = Object.keys(byDay).sort();
+    var start = keys.length ? Math.min(ymdNum(keys[0]), ymdNum(today) - 14) : ymdNum(today) - 21;
+    var tNum = ymdNum(today), tgt = ymdNum(target);
+    var endPred = all.predicted ? ymdNum(all.predicted) : tNum + 30;
+    var end = Math.min(start + 150, Math.max(tgt, endPred, tNum) + 3);
+    var W = 760, H = 230, L = 44, R = 16, T = 14, B = 30;
+    var x = function (d) { return L + (d - start) / Math.max(1, end - start) * (W - L - R); };
+    var y = function (v) { return T + (1 - v / total) * (H - T - B); };
+    var undated = Math.max(0, all.collected - keys.reduce(function (a, k) { return a + byDay[k]; }, 0));
+    var cum = undated, pts = ['M' + x(start).toFixed(1) + ',' + y(cum).toFixed(1)];
+    for (var d = start; d <= tNum; d++) { cum += byDay[numYmd(d)] || 0; pts.push('L' + x(d).toFixed(1) + ',' + y(cum).toFixed(1)); }
+    var area = pts.join(' ') + ' L' + x(tNum).toFixed(1) + ',' + y(0) + ' L' + x(start).toFixed(1) + ',' + y(0) + ' Z';
+    var proj = all.pending && all.predicted ? '<path d="M' + x(tNum).toFixed(1) + ',' + y(all.collected).toFixed(1) + ' L' + x(Math.min(endPred, end)).toFixed(1) + ',' + y(Math.min(total, all.collected + all.rate * (Math.min(endPred, end) - tNum))).toFixed(1) + '" class="fc-proj"/>' : '';
+    var ticks = '';
+    var step = Math.max(7, Math.ceil((end - start) / 7 / 7) * 7);
+    for (var k = start; k <= end; k += step) ticks += '<text x="' + x(k).toFixed(1) + '" y="' + (H - 8) + '" class="fc-tick" text-anchor="middle">' + esc(fmtYmd(numYmd(k), { month: 'short', day: 'numeric' })) + '</text>';
+    var yt = [0, 0.5, 1].map(function (p) { var v = Math.round(total * p); return '<text x="' + (L - 8) + '" y="' + (y(v) + 4).toFixed(1) + '" class="fc-tick" text-anchor="end">' + fmtNum(v) + '</text><line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" class="fc-grid"/>'; }).join('');
+    return '<svg class="fc-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Pickups so far: ' + all.collected + ' of ' + total + '. ' + (all.predicted ? 'Predicted finish ' + fmtYmd(all.predicted) : 'No finish date yet') + '. Target ' + fmtYmd(target) + '.">' +
+      yt + ticks +
+      '<path d="' + area + '" class="fc-area"/><path d="' + pts.join(' ') + '" class="fc-line"/>' + proj +
+      (tgt <= end ? '<line x1="' + x(tgt).toFixed(1) + '" x2="' + x(tgt).toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" class="fc-target"/><text x="' + (x(tgt) - 6).toFixed(1) + '" y="' + (T + 12) + '" class="fc-label" text-anchor="end">Target</text>' : '') +
+      '<circle cx="' + x(tNum).toFixed(1) + '" cy="' + y(all.collected).toFixed(1) + '" r="5" class="fc-now"/>' +
+      (all.predicted && all.pending && endPred <= end ? '<circle cx="' + x(endPred).toFixed(1) + '" cy="' + y(total).toFixed(1) + '" r="4" class="fc-end"/><text x="' + (x(endPred) - 8).toFixed(1) + '" y="' + (y(total) - 10).toFixed(1) + '" class="fc-label" text-anchor="end">Finish ' + esc(fmtYmd(all.predicted, { month: 'short', day: 'numeric' })) + '</text>' : '') +
+      '</svg><div class="fc-legend small muted"><span><i class="l-done"></i>Picked up</span>' + (proj ? '<span><i class="l-proj"></i>At today\'s pace</span>' : '') + '<span><i class="l-target"></i>Target</span></div>';
+  }
+
+  function paintForecast() {
+    var b = $('#season-body'), f = state.fc;
+    if (!b || !f || parseRoute().name !== 'season' || state.seasonMode !== 'forecast') return;
+    var today = f.today, run = f.run, target = fcTarget(run, today);
+    var rowsBy = {};
+    f.days.forEach(function (r) { (rowsBy[r.s] = rowsBy[r.s] || []).push(r); });
+    var schools = f.schools.map(function (s) {
+      var tg = run !== 'Fall' && s.moveOut ? s.moveOut : target;
+      var c = fcCalc(s.total, s.collected, rowsBy[s.id] || [], today, tg, s.first, s.last);
+      c.name = s.name; c.cms = s.cms; c.last = s.last; c.target = tg; c.ownTarget = tg !== target;
+      return c;
+    }).sort(function (a, b2) { return (FC_ORDER[a.state] - FC_ORDER[b2.state]) || ((b2.late || 0) - (a.late || 0)) || (b2.pending - a.pending); });
+    var tot = schools.reduce(function (a, s) { a.total += s.total; a.collected += s.collected; return a; }, { total: 0, collected: 0 });
+    var firsts = f.schools.map(function (s) { return s.first; }).filter(Boolean).sort(), lasts = f.schools.map(function (s) { return s.last; }).filter(Boolean).sort();
+    var all = fcCalc(tot.total, tot.collected, f.days, today, target, firsts[0], lasts[lasts.length - 1]);
+    var counts = {}; schools.forEach(function (s) { counts[s.state] = (counts[s.state] || 0) + 1; });
+    var behind = (counts.Behind || 0) + (counts.Stalled || 0);
+    var runName = run === 'Fall' ? 'fall pickups' : 'year-long pickups';
+
+    // The headline, in plain words.
+    var head;
+    if (!all.total) head = 'No ' + runName + ' are on the Collection Logs yet.';
+    else if (!all.pending) head = 'Every one of the ' + fmtNum(all.total) + ' ' + runName + ' is done.';
+    else if (!all.predicted) head = fmtNum(all.pending) + ' ' + runName + ' are still waiting, and nothing has been picked up in the last 14 days, so there\'s no finish date yet.';
+    else head = 'At today\'s pace of <b>' + fcPace(all.rate) + ' a day</b>, the last of the ' + fmtNum(all.pending) + ' remaining ' + runName + ' is done on <b>' + esc(fmtYmd(all.predicted, { weekday: 'short', month: 'short', day: 'numeric' })) + '</b>, ' +
+      (all.late > 0 ? '<span class="fc-bad">' + all.late + (all.late === 1 ? ' day' : ' days') + ' after</span> the target.' : all.late < 0 ? '<span class="fc-good">' + (-all.late) + (all.late === -1 ? ' day' : ' days') + ' before</span> the target.' : 'right on the target.') +
+      (all.left > 0 && all.needed ? ' Finishing by the target would take <b>' + fcPace(all.needed) + ' a day</b>.' : '');
+
+    var runs = [['Fall', 'Fall pickups'], ['AY', 'Year-long pickups']];
+    var html = '<section class="card fc-hero"><div class="fc-hero-top"><div class="segbar" role="group" aria-label="Which pickups">' + runs.map(function (x) {
+        return '<button type="button" class="seg" data-action="fc-run" data-run="' + x[0] + '" aria-pressed="' + (run === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+      '<label class="fc-target-pick"><span class="small muted">Target date</span><input type="date" id="fc-target" value="' + esc(target) + '"></label></div>' +
+      '<p class="fc-head">' + head + '</p>' +
+      '<div class="fc-states">' + ['Behind', 'Stalled', 'Not started', 'At risk', 'On track', 'Done'].filter(function (k) { return counts[k]; }).map(function (k) {
+        return '<span class="badge ' + FC_BADGE[k] + '">' + counts[k] + ' ' + esc(k.toLowerCase()) + '</span>'; }).join('') + '</div>' +
+      fcChart(f, all, target, today) + '</section>';
+
+    var k = function (label, v, note) { return '<div class="kpi"><span class="label">' + esc(label) + '</span><span class="value">' + v + '</span><span class="small muted">' + note + '</span></div>'; };
+    html += '<section class="kpis" style="margin-top:16px">' +
+      k('Picked up', fmtNum(all.collected), all.pct + '% of ' + fmtNum(all.total)) +
+      k('Pace', fcPace(all.rate) + '<small> a day</small>', all.needed ? 'needs ' + fcPace(all.needed) + ' a day to finish on time' : fmtNum(all.week) + ' in the last 7 days') +
+      k('Predicted finish', all.predicted ? esc(fmtYmd(all.predicted, { month: 'short', day: 'numeric' })) : '<span class="muted">Not yet</span>', 'target ' + esc(fmtYmd(target, { month: 'short', day: 'numeric' }))) +
+      k('Schools behind', fmtNum(behind), 'of ' + schools.filter(function (s) { return s.state !== 'Done'; }).length + ' still going') + '</section>';
+
+    // Who's falling behind
+    html += '<section class="tablecard" style="margin-top:16px" aria-labelledby="fc-sch-h"><div class="card-head" style="padding:18px 20px 0"><h2 id="fc-sch-h">School by school</h2><span class="hint">Most behind first</span></div>' +
+      '<div class="scroll"><table><thead><tr><th>School</th><th>Status</th><th style="width:20%">Progress</th><th class="num">Pace</th><th class="num">Needed</th><th>Predicted finish</th><th>Last pickup</th></tr></thead><tbody>' +
+      (schools.length ? schools.map(function (s) {
+        var fin = s.state === 'Done' ? '<span class="muted">Finished ' + esc(fmtYmd(s.predicted, { month: 'short', day: 'numeric' })) + '</span>' :
+          s.predicted ? esc(fmtYmd(s.predicted, { month: 'short', day: 'numeric' })) + (s.late > 0 ? ' <span class="fc-bad small">' + s.late + 'd late</span>' : s.late < 0 ? ' <span class="fc-good small">' + (-s.late) + 'd early</span>' : '') : '<span class="muted">No pace yet</span>';
+        return '<tr><td><a class="plain" href="' + schoolHref(s.name) + '"><b>' + esc(s.name) + '</b></a><div class="small muted">' + (s.cms ? esc(s.cms) : 'No Campus Manager') + (s.ownTarget ? ' · move-out ' + esc(fmtYmd(s.target, { month: 'short', day: 'numeric' })) : '') + '</div></td>' +
+          '<td><span class="badge sm ' + FC_BADGE[s.state] + '">' + esc(s.state) + '</span></td>' +
+          '<td><div class="sprog"><i class="' + (s.state === 'Behind' || s.state === 'Stalled' ? 'bad' : s.state === 'Done' || s.state === 'On track' ? 'good' : '') + '" style="width:' + s.pct + '%"></i></div><span class="small muted">' + fmtNum(s.collected) + ' of ' + fmtNum(s.total) + '</span></td>' +
+          '<td class="num">' + (s.pending ? fcPace(s.rate) : '') + '</td><td class="num">' + (s.pending ? (s.needed == null ? '<span class="fc-bad">Past</span>' : fcPace(s.needed)) : '') + '</td>' +
+          '<td class="small" style="white-space:nowrap">' + fin + '</td>' +
+          '<td class="small" style="white-space:nowrap">' + (s.last ? esc(fmtYmd(s.last, { month: 'short', day: 'numeric' })) : '<span class="muted">None yet</span>') + '</td></tr>';
+      }).join('') : '<tr><td colspan="7"><div class="empty">No pickups on the Collection Logs for this run.</div></td></tr>') +
+      '</tbody></table></div><div class="tfoot"><span>Pace is pickups a day over the last 14 days. Needed is what it takes to finish by the target' + (run !== 'Fall' ? ', or the school\'s move-out date when it\'s set' : '') + '. From the Collection Logs.</span></div></section>';
+
+    // The team's pace
+    var people = {};
+    f.days.forEach(function (r) {
+      var p = people[r.by] = people[r.by] || { name: r.by, n: 0, days: {}, week: 0, last: '', schools: {} };
+      p.n += r.n; p.days[r.d] = (p.days[r.d] || 0) + r.n; p.schools[r.s] = 1;
+      if (ymdNum(r.d) > ymdNum(today) - 7) p.week += r.n;
+      if (r.d > p.last) p.last = r.d;
+    });
+    var plist = Object.keys(people).map(function (k2) { var p = people[k2]; var ds = Object.keys(p.days); p.active = ds.length; p.best = Math.max.apply(null, ds.map(function (d) { return p.days[d]; })); p.avg = p.n / Math.max(1, p.active); p.nschools = Object.keys(p.schools).length; return p; })
+      .sort(function (a, b2) { return b2.n - a.n; });
+    var top = Math.max.apply(null, plist.map(function (p) { return p.n; }).concat([1]));
+    var dayTot = {}; f.days.forEach(function (r) { dayTot[r.d] = (dayTot[r.d] || 0) + r.n; });
+    var bars = [], maxDay = 1, sum7 = 0;
+    for (var i = 20; i >= 0; i--) { var dk = numYmd(ymdNum(today) - i); var n = dayTot[dk] || 0; maxDay = Math.max(maxDay, n); bars.push([dk, n]); if (i < 7) sum7 += n; }
+    var bestDay = Object.keys(dayTot).sort(function (a, b2) { return dayTot[b2] - dayTot[a]; })[0];
+    var cm = f.cm || {};
+    html += '<div class="grid-2" style="margin-top:16px">' +
+      '<section class="card"><div class="card-head"><h2>Pickups a day</h2><span class="hint">Last 3 weeks</span></div>' +
+      '<div class="sbars">' + bars.map(function (x) { return '<div class="sbar" title="' + esc(fmtYmd(x[0])) + ': ' + x[1] + '"><i style="height:' + Math.max(2, Math.round(x[1] / maxDay * 110)) + 'px"></i><span>' + esc(fmtYmd(x[0], { day: 'numeric' })) + '</span></div>'; }).join('') + '</div>' +
+      '<p class="small muted" style="margin-top:12px">7-day average <b>' + fcPace(sum7 / 7) + ' a day</b>' + (bestDay ? '. Best day so far: <b>' + esc(fmtYmd(bestDay, { month: 'short', day: 'numeric' })) + '</b>, with ' + dayTot[bestDay] + '.' : '.') + '</p></section>' +
+      '<section class="card"><div class="card-head"><h2>Team pace</h2><span class="hint">Who is picking up</span></div>' +
+      (plist.length ? '<ol class="fc-people">' + plist.map(function (p) {
+        return '<li><span class="avatar">' + esc(initials(p.name)) + '</span><div class="fc-p-main"><b>' + esc(p.name) + '</b><div class="small muted">' + p.active + (p.active === 1 ? ' day' : ' days') + ' out, ' + fcPace(p.avg) + ' a day on average, best ' + p.best + ' · ' + p.nschools + (p.nschools === 1 ? ' school' : ' schools') + '</div>' +
+          '<span class="act-bar-track"><i style="width:' + Math.max(3, Math.round(p.n / top * 100)) + '%"></i></span></div>' +
+          '<div class="fc-p-n"><b>' + fmtNum(p.n) + '</b><span class="small muted">' + (p.week ? p.week + ' this week' : 'last ' + esc(fmtYmd(p.last, { month: 'short', day: 'numeric' }))) + '</span></div></li>';
+      }).join('') + '</ol>' : '<div class="empty">No pickups recorded yet.</div>') + '</section></div>';
+
+    // CM tasks: how long they take and where they're piling up
+    var keeping = (cm.doneWeek || 0) >= (cm.addedWeek || 0);
+    html += '<section class="card" style="margin-top:16px"><div class="card-head"><h2>Campus Manager tasks</h2><span class="hint">From the CM Logs</span></div>' +
+      '<div class="act-mini"><div><b>' + fmtNum(cm.open || 0) + '</b><span>Open now</span></div><div><b>' + (cm.medDays != null ? fcPace(cm.medDays) + ' days' : 'None') + '</b><span>Typical time to finish' + (cm.avgDays != null ? ' (average ' + fcPace(cm.avgDays) + ')' : '') + '</span></div>' +
+      '<div><b>' + fmtNum(cm.doneWeek || 0) + ' done</b><span>' + fmtNum(cm.addedWeek || 0) + ' added this week</span></div><div><b class="' + (keeping ? 'fc-good' : 'fc-bad') + '">' + (keeping ? 'Keeping up' : 'Falling behind') + '</b><span>' + (keeping ? 'More finished than added' : 'More added than finished') + '</span></div></div>' +
+      '<div class="grid-2" style="gap:20px"><div><h3 class="act-sub">Waiting longest</h3>' + ((cm.schools || []).length ? '<ul class="act-quiet">' + cm.schools.slice(0, 8).map(function (s) {
+        var age = ymdNum(today) - ymdNum(s.oldest);
+        return '<li><span class="avatar">' + esc(initials(s.name)) + '</span><div><b>' + esc(s.name) + '</b><div class="small muted">' + s.open + ' open' + (s.over7 ? ', ' + s.over7 + ' waiting over a week' : '') + '</div></div><span class="badge sm ' + (age > 14 ? 'b-bad' : age > 7 ? 'b-warn' : 'b-good') + '">Oldest ' + age + 'd</span></li>';
+      }).join('') + '</ul>' : '<div class="empty">No open tasks.</div>') + '</div>' +
+      '<div><h3 class="act-sub">Who finishes them (last 90 days)</h3>' + ((cm.people || []).length ? '<ol class="act-bars">' + cm.people.slice(0, 8).map(function (p) {
+        var tp = cm.people[0].done || 1;
+        return '<li><span class="act-bar-name">' + esc(p.name) + '</span><span class="act-bar-track"><i style="width:' + Math.max(3, Math.round(p.done / tp * 100)) + '%"></i></span><span class="act-bar-n">' + fmtNum(p.done) + '<small>' + (p.avgDays != null ? fcPace(p.avgDays) + ' days each' : '') + '</small></span></li>';
+      }).join('') + '</ol>' : '<div class="empty">Nothing finished yet.</div>') + '</div></div></section>' +
+      '<p class="small muted" style="margin-top:12px">Delivery day forecasts start once the Delivery Log is connected. The logs record the day, not the time, so averages are per day.</p>';
+    b.innerHTML = html;
+  }
   var seasonTimer = null;
   function startSeasonRefresh() {
     clearInterval(seasonTimer);
     seasonTimer = setInterval(function () {
       if (parseRoute().name !== 'season') { clearInterval(seasonTimer); return; }
       if (document.hidden || state.modal) return;
+      if (state.seasonMode === 'forecast') { loadForecast(); return; }
       seasonApi().then(function (r) { state.season = r; paintSeason(); }).catch(function () { /* next time */ });
     }, 5 * 60 * 1000);
   }
@@ -4925,6 +5112,7 @@
     if (name === 'portal-jump' && el) return portalJump(el.getAttribute('data-target'));
     if (name === 'portal-tab' && el) return portalTab(el.getAttribute('data-tab'));
     if (name === 'welcome-enter') return enterPangia();
+    if (name === 'fc-run' && el) { state.fcRun = el.getAttribute('data-run'); return loadForecast(); }
     if (name === 'act-days' && el) { state.actDays = Number(el.getAttribute('data-days')) || 7; document.querySelectorAll('[data-action="act-days"]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === el)); }); var ab = $('#act-body'); if (ab) ab.style.opacity = '.5'; return loadActivityPage().then(function () { var ab2 = $('#act-body'); if (ab2) ab2.style.opacity = ''; }); }
     if (name === 'act-person' && el) return openPersonActivity(el.getAttribute('data-id'));
     if (name === 'tour') { closePalette(); return showWelcome(); }
@@ -5222,6 +5410,7 @@
   });
 
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'fc-target' && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value) && state.fc) { try { localStorage.setItem('pangia_fc_target_' + state.fc.run, e.target.value); } catch (er) { /* private mode */ } paintForecast(); var ti = $('#fc-target'); if (ti) ti.focus(); return; }
     var pg = e.target.closest && e.target.closest('select[data-program]');
     if (pg) {
       var pv = pg.value === 'auto' ? null : pg.value === 'on';
