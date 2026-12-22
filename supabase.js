@@ -266,18 +266,18 @@
           return r ? { orders: Number(r.orders) || 0, done: Number(r.done) || 0, units: Number(r.units) || 0, unitsDone: Number(r.units_done) || 0, due: r.due || '', lastDone: r.last_done || '' } : null;
         });
       };
-      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id }), rpc('college_contacts').then(null, function () { return []; }), rpc('portal_logs', { p_school: id }).then(null, function () { return null; }), rpc('program_offers', { p_school: id }).then(null, function () { return null; })]).then(function (r) {
+      return Promise.all([rpc('portal_school', { p_school: id }), season('delivery'), season('fall'), season('spring'), rpc('school_stock'), rpc('portal_details', { p_school: id }), rpc('college_contacts').then(null, function () { return []; }), rpc('portal_logs', { p_school: id }).then(null, function () { return null; }), rpc('program_offers', { p_school: id }).then(null, function () { return null; }), marketingRequests(id).then(null, function () { return []; })]).then(function (r) {
         var p = r[0] || {};
         var stock = mine(r[4]).filter(function (x) { return Number(x.ordered) > 0 || x.in_stock != null; })
           .map(function (x) { return { label: x.category, ordered: Number(x.ordered) || 0, inStock: x.in_stock == null ? null : Number(x.in_stock) }; })
           .sort(function (a, b) { return b.ordered - a.ordered || a.label.localeCompare(b.label); });
         var dt = r[5] || {};
         var rentals = (dt.rentals || []).map(function (o) {
-          return { number: o.number, placed: o.placed, status: o.status, statusAt: o.statusAt || '',
+          return { number: o.number, placed: o.placed, status: o.status, statusAt: o.statusAt || '', student: o.student || '', hall: o.hall || '', room: o.room || '', upgrades: o.upgrades || '', plan: o.plan || '',
             lines: (o.lines || []).map(function (l) { return { name: String(l.name || '').trim(), qty: Number(l.qty) || 0, term: l.term || '' }; }) };
         });
         return { contract: p.contract || null, invoices: p.invoices || [], kit: p.kit || [], season: { delivery: r[1], fall: r[2], spring: r[3] }, stock: stock,
-          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [], collegeContacts: r[6] || [], logs: r[7] || null, programs: r[8] || null, schoolId: id };
+          rentals: rentals, monthly: dt.monthly || { this: [], last: [] }, seasonStart: dt.seasonStart || '', campusManagers: dt.campusManagers || [], collegeContacts: r[6] || [], logs: r[7] || null, programs: r[8] || null, marketing: r[9] || [], schoolId: id };
       });
     });
   }
@@ -356,12 +356,24 @@
     return rpc('queue_log_edit', { p_kind: kind, p_id: rowId, p_values: values }).then(function (e) { return e ? logEditOf(e) : null; });
   }
 
-  /** One school's messages, oldest first. */
-  function loadThread(schoolName) {
+  /** The last few marketing material requests for one school. */
+  function marketingRequests(schoolId) {
+    return db().from('marketing_requests').select('at, requested_by_name, rack_cards, posters, other_qty, other_item').eq('school_id', schoolId)
+      .order('at', { ascending: false }).limit(5).then(function (res) {
+        if (res.error) throw fail(res.error);
+        return (res.data || []).map(function (m) { return { at: m.at, by: m.requested_by_name, rack: m.rack_cards, posters: m.posters, other: m.other_qty, item: m.other_item }; });
+      });
+  }
+  function requestMarketing(schoolId, r) {
+    return rpc('request_marketing', { p_school: schoolId, p_rack: r.rack, p_posters: r.posters, p_other: r.other, p_other_item: r.item, p_note: r.note });
+  }
+
+  /** One school's messages, oldest first. channel: 'school' (School Admins) or 'cm' (Campus Managers). */
+  function loadThread(schoolName, channel) {
     return loadSchools().then(function (schools) {
       var id = schoolIdFor(schoolName, schools);
       if (!id) throw new Error('That school was not found, or it is not assigned to you.');
-      return db().from('school_messages').select('id, at, side, author_name, body').eq('school_id', id)
+      return db().from('school_messages').select('id, at, side, author_name, body').eq('school_id', id).eq('channel', channel || 'school')
         .order('at', { ascending: true }).limit(500).then(function (res) {
           if (res.error) throw fail(res.error);
           return (res.data || []).map(function (m) { return { id: m.id, at: m.at, side: m.side, author: m.author_name, body: m.body }; });
@@ -369,18 +381,18 @@
     });
   }
 
-  function sendMessage(schoolName, body) {
+  function sendMessage(schoolName, body, channel) {
     return loadSchools().then(function (schools) {
       var id = schoolIdFor(schoolName, schools);
       if (!id) throw new Error('That school was not found, or it is not assigned to you.');
-      return rpc('send_message', { p_school: id, p_body: body });
+      return rpc('send_message', { p_school: id, p_body: body, p_channel: channel || 'school' });
     });
   }
 
   /** Every school with messages, latest first, with whether the school is waiting on a reply. */
-  function loadThreads(appNames) {
+  function loadThreads(appNames, channel) {
     return loadSchools().then(function (schools) {
-      return db().from('school_messages').select('school_id, at, side, author_name, body')
+      return db().from('school_messages').select('school_id, at, side, author_name, body').eq('channel', channel || 'school')
         .order('at', { ascending: false }).limit(2000).then(function (res) {
           if (res.error) throw fail(res.error);
           var seen = {}, out = [];
@@ -2075,6 +2087,8 @@
     schoolProfile: schoolProfile,
     financeTodo: financeTodo,
     loadThread: loadThread,
+    requestMarketing: requestMarketing,
+    marketingRequests: marketingRequests,
     sendMessage: sendMessage,
     loadThreads: loadThreads,
     saveTeamMember: saveTeamMember,

@@ -102,6 +102,30 @@ function upgradeAddons(li: Woo): string[] | null {
 const decodeHtml = (s: string) => s.replace(/&#(\d+);/g, (_, c) => String.fromCharCode(Number(c)))
   .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&nbsp;/g, " ");
 
+/** What was picked for an option, without the price: "Shelf (+$19.99), Ladder (+$34.99)" is "Shelf, Ladder". */
+function chosen(li: Woo, key: RegExp): string {
+  const out: string[] = [];
+  for (const m of li.meta_data || []) {
+    if (!key.test(String(m.key)) || typeof m.value !== "string") continue;
+    const text = decodeHtml(m.value).replace(/<[^>]*>/g, " ").replace(/\(\s*\+[^)]*\)/g, "").replace(/\s*-\s*in\s*-\s*/gi, "-in-")
+      .replace(/\s+,/g, ",").replace(/\s+/g, " ").trim();
+    if (text && !out.includes(text)) out.push(text);
+  }
+  return out.join(", ").slice(0, 200);
+}
+
+/** Order details typed at checkout, such as hall and room. */
+function detail(o: Woo, key: RegExp): string {
+  const m = (o.meta_data || []).find((x: Woo) => key.test(String(x.key)) && String(x.value ?? "").trim());
+  return m ? decodeHtml(String(m.value)).replace(/\s+/g, " ").trim().slice(0, 120) : "";
+}
+
+/** Rental seasons start on March 1. Student details are only kept for the current one. */
+function seasonStart(): string {
+  const now = new Date();
+  return `${now.getUTCMonth() >= 2 ? now.getUTCFullYear() : now.getUTCFullYear() - 1}-03-01`;
+}
+
 /**
  * Each school's rental quantity per store product (the Inventory Sync sheet's stock numbers).
  * Read-only: Pangia never changes the store. A failure here never stops the order sync.
@@ -240,7 +264,7 @@ Deno.serve(async (req) => {
         else keep.push(o);
       }
 
-      const orderRows: Woo[] = [], lineRows: Woo[] = [];
+      const orderRows: Woo[] = [], lineRows: Woo[] = [], peopleRows: Woo[] = [];
       for (const o of keep) {
         const placed = String(o.date_paid || o.date_created || "").slice(0, 10);
         const school = findSchool(o);
@@ -267,21 +291,28 @@ Deno.serve(async (req) => {
           customer_key: await customerKey(o.billing?.email), synced_at: new Date().toISOString(),
         });
 
+        if (placed >= seasonStart()) {
+          peopleRows.push({ order_id: Number(o.id),
+            student_name: `${o.billing?.first_name || ""} ${o.billing?.last_name || ""}`.replace(/\s+/g, " ").trim().slice(0, 120),
+            hall: detail(o, /^_?billing_hall_name$/i), room: detail(o, /^_?billing_room_number$/i) });
+        }
+
         let n = 0;
         for (const li of o.line_items || []) {
           const name = String(li.name || "").slice(0, 120);
           lineRows.push({ order_id: Number(o.id), line_no: ++n, name, product_id: matchProduct(name, products),
             qty: num(li.quantity), net: round2(num(li.total)), tax: share(num(li.total)), term: rentalTerm(li),
-            woo_product_id: Number(li.product_id) || 0, addons: upgradeAddons(li) });
+            woo_product_id: Number(li.product_id) || 0, addons: upgradeAddons(li),
+            upgrades: chosen(li, /^upgrades?$/i), services: chosen(li, /^insurance$/i) });
         }
         for (const f of otherFees) {
           const v = num(f.total);
           lineRows.push({ order_id: Number(o.id), line_no: ++n,
             name: /^transfer/i.test(String(f.name)) ? "Transfer fee" : String(f.name || "Fee").slice(0, 120),
-            product_id: null, qty: 1, net: round2(v), tax: share(v), term: null });
+            product_id: null, qty: 1, net: round2(v), tax: share(v), term: null, upgrades: "", services: "" });
         }
         if (processing) {
-          lineRows.push({ order_id: Number(o.id), line_no: ++n, name: "Processing fee", product_id: null, qty: 1, net: round2(processing), tax: 0, term: null });
+          lineRows.push({ order_id: Number(o.id), line_no: ++n, name: "Processing fee", product_id: null, qty: 1, net: round2(processing), tax: 0, term: null, upgrades: "", services: "" });
         }
       }
 
@@ -299,6 +330,10 @@ Deno.serve(async (req) => {
         if (lineRows.length) {
           const ins = await db.from("order_lines").insert(lineRows);
           if (ins.error) throw ins.error;
+        }
+        if (peopleRows.length) {
+          const who = await db.from("order_people").upsert(peopleRows);
+          if (who.error) throw who.error;
         }
       }
       fetched += orderRows.length;

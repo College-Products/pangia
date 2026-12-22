@@ -833,3 +833,13 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
 .fc-room.part { border-color: #D9A21B; background: color-mix(in srgb, #D9A21B 11%, var(--surface)); }
 .fc-room.done { border-color: var(--border); background: var(--surface2); }
 .fc-room:hover, .fc-room:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); outline: none; }
+
+/* Quantity pickers (marketing material) */
+.mkform { display: flex; flex-direction: column; gap: 12px; padding-top: 4px; }
+.qtyrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.qtyrow label { font-size: 14px; font-weight: 500; }
+.qty { display: inline-flex; align-items: center; gap: 6px; }
+.qty input { width: 76px; text-align: center; -moz-appearance: textfield; appearance: textfield; }
+.qty input::-webkit-inner-spin-button, .qty input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.qty .btn { min-width: 36px; justify-content: center; }
+.seg[aria-current="page"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--edge), 0 0 0 1px var(--border); }

@@ -79,7 +79,14 @@
   function role() { return state.data ? state.data.user.role : ''; }
   function isManager() { return role() === 'Manager'; }
   // Managers and Customer Success answer school messages (Supabase only).
-  function canMessage() { return useDb() && (role() === 'Manager' || role() === 'Customer Success'); }
+  function canMessage() { return useDb() && (role() === 'Manager' || role() === 'Customer Success' || role() === 'Campus Manager'); }
+  // Campus Managers and School Admins work in the apps and in Pangia, so they get no links to the Google Sheets.
+  function noSheets() { return role() === 'Campus Manager' || role() === 'School Admin'; }
+  function appFor(type) { var re = type === 'collection' ? /collection/i : type === 'cm' ? /cm log/i : null; return re ? (state.data.apps || []).filter(function (x) { return re.test(x.name) && safeUrl(x.url); })[0] || null : null; }
+  function appTiles() {
+    var list = (state.data.apps || []).filter(function (x) { return safeUrl(x.url); });
+    return list.length ? '<div class="tiles">' + list.map(function (x) { return '<a class="tile" href="' + esc(safeUrl(x.url)) + '" target="_blank" rel="noopener"><div class="row" style="justify-content:space-between"><span class="ic">' + icon(x.icon || 'ext', 20) + '</span>' + icon('ext', 16) + '</div><b>' + esc(x.name) + '</b></a>'; }).join('') + '</div>' : '';
+  }
   var TEAM_ROLES = ['Customer Success', 'Sales', 'Finance', 'On-Field'];
   function isTeam() { return TEAM_ROLES.indexOf(role()) !== -1; }
   function can(cap) {
@@ -910,17 +917,16 @@
         (can('logs') ? logNav : '') + appNav +
         (useDb() && u.role === 'Manager' ? '<span class="nav-label">Admin</span>' + navLink('#/users-roles', 'users', 'Users and Roles', r === 'team') + (isSuperAdmin() ? navLink('#/activity', 'spark', 'App activity', r === 'activity') : '') : '');
     } else if (u.role === 'Campus Manager') {
-      nav = navLink('#/', 'school', 'My schools', r === 'home' || r === 'school') +
+      var openCm = d.schools.reduce(function (n, s) { return n + (s.openTasks || 0); }, 0);
+      nav = navLink('#/', 'school', 'My schools', r === 'home' || r === 'school', openCm ? '<span class="count" title="Open CM tasks">' + openCm + '</span>' : '') +
+        (canMessage() ? navLink('#/messages', 'mail', 'Messages', r === 'messages') : '') +
         (can('contacts') ? navLink('#/contacts', 'users', 'Contacts', r === 'contacts') : '') +
         (can('map') ? navLink('#/map', 'map', 'Map', r === 'map') : '') +
         (can('assets') ? navLink('#/assets', 'library', 'Asset Library', r === 'assets') : '') +
-        logNav + appNav;
+        appNav;
     } else {
-      var s0 = d.schools[0] || {};
       nav = navLink('#/', 'pencil', 'My school', r === 'home') +
-        appNav +
-        '<span class="nav-label">Logs</span>' +
-        extLink(s0.cmLogUrl, 'cm', 'CM Log') + extLink(s0.deliveryLogUrl, 'delivery', 'Delivery Log') + extLink(s0.collectionLogUrl, 'collection', 'Collection Log');
+        appNav;
     }
 
     var pic = safeUrl(u.picture);
@@ -964,7 +970,7 @@
     var parts = h.split('/');
     if (parts[0] && ['school', 'logs', 'schools', 'contracts', 'contacts', 'map', 'assets', 'finance', 'inventory', 'season', 'onboarding', 'users-roles', 'messages', 'activity'].indexOf(parts[0]) === -1) return { name: 'lost', query: query };
     if (parts[0] === 'school' && parts[1]) return { name: 'school', school: decodeURIComponent(parts.slice(1).join('/')), query: query };
-    if (parts[0] === 'logs' && LOG_NAMES[parts[1]]) return { name: 'logs', type: parts[1], query: query };
+    if (parts[0] === 'logs' && LOG_NAMES[parts[1]] && !noSheets()) return { name: 'logs', type: parts[1], query: query };
     if (parts[0] === 'schools' && can('directory')) return { name: 'schools', query: query };
     if (parts[0] === 'contracts' && can('contract.docs')) return { name: 'contracts', query: query };
     if (parts[0] === 'contacts' && can('contacts')) return { name: 'contacts', query: query };
@@ -1007,7 +1013,7 @@
     else if (route.name === 'onboarding') html = viewOnboarding();
     else if (route.name === 'team') html = viewTeam();
     else if (route.name === 'activity') html = viewActivity();
-    else if (route.name === 'messages') html = viewMessages(route.school);
+    else if (route.name === 'messages') html = viewMessages(route.school, msgChannel(route));
     else if (r === 'Manager') html = viewManagerHome();
     else if (isTeam()) html = viewTeamHome();
     else if (r === 'Campus Manager') html = viewCampusHome();
@@ -1027,7 +1033,7 @@
     if (route.name === 'onboarding') loadOnboarding();
     if (route.name === 'team') loadTeamPage();
     if (route.name === 'activity') loadActivityPage();
-    if (route.name === 'messages') loadMessagesPage(route.school);
+    if (route.name === 'messages') loadMessagesPage(route.school, msgChannel(route));
     if (route.name === 'home' && r === 'School Admin' && useDb()) loadPortal();
     trackView(route);
     maybeWelcome();
@@ -1105,9 +1111,10 @@
       steps.push({ tab: 'messages', el: '#ptp-messages #msg-h', card: true, title: 'Messages', body: 'Write to our team here any time. We get an email and reply right in this thread.' });
       steps.push({ tab: 'info', el: '#ptp-info #reg-h', card: true, title: 'School info', body: 'Your move-in and move-out dates, address and contacts. We use them to plan deliveries and print materials, so please keep them current.' });
     } else if (r === 'Campus Manager') {
-      steps.push({ el: '.side .nav', title: 'Everything is in the sidebar', body: 'Your schools, logs and apps are all one click away.' });
-      steps.push({ el: '.nav a[href="#/logs/cm"]', title: 'Your CM Log', body: 'Open tasks for your schools. Change a status or add a note, and it saves back to the Google Sheet.' });
-      steps.push({ el: '.nav a[href="#/logs/collection"]', title: 'Pickups', body: 'Track every pickup on the Collection Log as you work through them.' });
+      steps.push({ el: '.side .nav', title: 'Everything is in the sidebar', body: 'Your schools, messages and apps are all one click away.' });
+      steps.push({ el: '.nav a[href*="cm-app"]', title: 'CM Logs app', body: 'Your tasks, on your phone or computer. You can also see and update them on your school\'s page here.' });
+      steps.push({ el: '.nav a[href*="collections-app"]', title: 'Collections app', body: 'Mark each pickup here as you collect it.' });
+      steps.push({ el: '.nav a[href="#/messages"]', title: 'Messages', body: 'Write to the managers any time. They get an email and reply here.' });
     } else {
       steps.push({ el: '.side .nav', title: 'Everything is in the sidebar', body: 'Schools, messages, contracts, inventory and finance, grouped the way you work.' });
       steps.push({ el: '.todo', title: 'What needs you today', body: 'Contracts ending, stock running low, invoices overdue. Click any item to open it.' });
@@ -1441,9 +1448,11 @@
     var s = season(new Date());
     var action = '<a class="btn light" href="#/logs/' + s.log + '">Open ' + LOG_NAMES[s.log] + 's</a>';
     if (isCompact) {
+      var app = noSheets() ? appFor(s.log) : null;
       return '<section class="banner" aria-labelledby="season-h"><span class="ic">' + icon(s.log, 22, 2) + '</span>' +
-        '<div class="copy"><small>Season mode · ' + esc(s.label) + '</small><h2 id="season-h">' + esc(s.title) + '</h2><p>' + esc(s.body) + '</p></div>' +
-        '<a class="btn" href="#/logs/' + s.log + '">Open ' + LOG_NAMES[s.log] + 's</a></section>';
+        '<div class="copy"><small>Season mode · ' + esc(s.label) + '</small><h2 id="season-h">' + esc(s.title) + '</h2><p>' + esc(noSheets() && s.log === 'collection' ? s.body.replace(/Keep the Collection Logs moving( and lock in renewals)?\./, 'Mark each pickup in the Collections app.').replace(/Get Collection Logs ready.*$/, 'Check your pickup list in the Collections app.') : s.body) + '</p></div>' +
+        (noSheets() ? (app ? '<a class="btn" href="' + esc(safeUrl(app.url)) + '" target="_blank" rel="noopener">Open ' + esc(app.name) + icon('ext', 15, 2) + '</a>' : '')
+          : '<a class="btn" href="#/logs/' + s.log + '">Open ' + LOG_NAMES[s.log] + 's</a>') + '</section>';
     }
     var renew = state.data.schools.filter(function (x) { return x.contract && x.contract.status === 'Renewing soon'; }).length;
     return '<section class="hero" aria-labelledby="season-h"><div class="copy">' +
@@ -1716,14 +1725,14 @@
     var chips = contractBadge(s.contract) + (s.contract && s.contract.type ? '<span class="badge b-mute">' + esc(s.contract.type) + '</span>' : '') +
       (s.contractOnly ? '<span class="badge b-mute">No CM Log</span>' : '') +
       s.products.map(function (p) { return '<span class="badge b-info">' + esc(p.label) + '</span>'; }).join('');
-    var cm = safeUrl(s.cmLogUrl);
+    var cmApp = noSheets() ? appFor('cm') : null, cm = noSheets() ? (cmApp ? safeUrl(cmApp.url) : '') : safeUrl(s.cmLogUrl);
     return '<nav class="crumbs" aria-label="Breadcrumb">' + back + icon('chev', 14, 2) + '<span aria-current="page" style="color:var(--ink);font-weight:500">' + esc(s.name) + '</span></nav>' +
       '<header class="schoolhead"><div class="who">' + brandMark(s.name) +
       '<div style="display:flex;flex-direction:column;gap:8px"><h1 class="h1">' + esc(s.name) + '</h1><div class="row" style="gap:8px">' + chips + '</div></div></div>' +
       '<div class="row"><button type="button" class="btn" data-action="copy-link">' + icon('link', 16, 2) + 'Copy link</button>' +
       (pin ? '<a class="btn" href="#/map?school=' + encodeURIComponent(s.name) + '">' + icon('map', 16, 2) + 'Show on map</a>' : '') +
       (isManager() ? '<a class="btn" href="#/contracts?school=' + encodeURIComponent(s.name) + '">' + icon('plus', 16, 2) + 'Add contract</a>' : '') +
-      (cm ? '<a class="btn primary" href="' + esc(cm) + '" target="_blank" rel="noopener">Open CM Log' + icon('ext', 16, 2) + '</a>' : '') + '</div></header>' +
+      (cm ? '<a class="btn primary" href="' + esc(cm) + '" target="_blank" rel="noopener">' + (cmApp ? 'Open ' + esc(cmApp.name) : 'Open CM Log') + icon('ext', 16, 2) + '</a>' : '') + '</div></header>' +
       '<div id="school-body"><div class="grid"><div class="skel" style="height:240px"></div><div class="skel" style="height:240px"></div><div class="skel" style="height:240px"></div></div></div>';
   }
 
@@ -1867,7 +1876,7 @@
           '<span class="small muted">' + (p.inStock == null ? 'Stock count missing' : '<strong style="color:var(--ink)">' + fmtNum(p.inStock) + '</strong> in stock for ' + fmtNum(p.ordered) + ' ordered' + (cov ? ' · ' + cov : '')) + '</span></div>';
       }).join('') : '<div class="empty">This school isn\'t in the inventory sheet yet.</div>') + '</section>';
 
-    var logs = '<section class="card span-all"><h2>Logs</h2>' + logTiles(s) + '</section>';
+    var logs = noSheets() ? (appTiles() ? '<section class="card span-all"><h2>Your apps</h2>' + appTiles() + '</section>' : '') : '<section class="card span-all"><h2>Logs</h2>' + logTiles(s) + '</section>';
 
     var people = mgr ? '<section class="card"><div class="card-head"><h2>People with access</h2></div>' +
       ((res.people && res.people.length) ? res.people.map(function (p) {
@@ -2006,7 +2015,7 @@
       '<p class="sub small" style="max-width:520px">Keep this current. College Products uses it for deliveries, print materials and move-in planning.</p></div>' +
       '<span class="badge b-good">' + icon('check', 14, 2.4) + 'You can edit this</span></div>' + regForm(s.name, d.registered, true) + '</section>' +
       '<div class="stack" style="flex:1 1 300px">' +
-      '<section class="card"><h2>Your logs</h2>' + logTiles(s, false) + '</section>' +
+      (appTiles() ? '<section class="card"><h2>Your apps</h2>' + appTiles() + '</section>' : '') +
       (canEditContacts() || (d.contacts || []).length ? '<section class="card" style="gap:4px"><div class="card-head" style="margin-bottom:6px"><div style="display:flex;flex-direction:column;gap:4px"><h2>Contacts on file</h2><span class="hint">Who we reach out to</span></div>' +
         (canEditContacts() ? '<button type="button" class="btn sm" data-action="add-contact" data-school="' + esc(s.name) + '">' + icon('plus', 15, 2) + 'Add contact</button>' : '') + '</div>' +
         ((d.contacts || []).length ? d.contacts.map(function (ct) { return contactPerson(ct, canEditContacts()); }).join('') : '<div class="empty">No contacts on file yet. Add the people we should reach out to.</div>') +
@@ -2217,18 +2226,19 @@
           }).join('') + '</tbody></table></div>' : '<div class="empty">No invoices yet.</div>') + '</section>';
     }
 
-    var kit = '';
+    var kit = '', kitLinks = '';
     if (p.kit.length) {
       var k = p.kit[0], u = safeUrl(k.url);
       if (u) {
         var part = function (folder, label, note) {
           return '<a class="plink" href="' + esc(u.replace(/\/$/, '') + '/' + encodeURIComponent(folder)) + '" target="_blank" rel="noopener">' + icon('ext', 15, 2) + '<span><b>' + label + '</b> <span class="muted small">' + note + '</span></span></a>';
         };
-        kit = '<section class="card" aria-labelledby="pt-kit"><div class="card-head"><h2 id="pt-kit">Marketing kit</h2><a href="' + esc(u) + '" target="_blank" rel="noopener">Open kit</a></div>' +
+        kitLinks = '<div class="card-head"><h3 style="margin:0;font-size:14px">Digital kit</h3><a href="' + esc(u) + '" target="_blank" rel="noopener">Open kit</a></div>' +
           '<p class="small muted" style="margin:0">' + esc(k.title) + '</p>' +
-          part('01_Social', 'Social posts', 'Ready to share') + part('02_Emails', 'Emails to students', 'HTML and PNG') + part('03_Website_Placement', 'Website placement', 'Blurbs, snippets, banners') + '</section>';
+          part('01_Social', 'Social posts', 'Ready to share') + part('02_Emails', 'Emails to students', 'HTML and PNG') + part('03_Website_Placement', 'Website placement', 'Blurbs, snippets, banners');
       }
     }
+    kit = '<section class="card" aria-labelledby="pt-kit"><h2 id="pt-kit">Marketing material</h2>' + kitLinks + marketingForm(p) + '</section>';
     state.portal = p;
     // One entry per portal tab. Overview: charts and units in the main column, the kit and our people beside them.
     var logs = p.logRows ? '<div class="grid">' + schoolLogCards(state.data.schools[0], p.logRows) + '</div>' : portalLogCards(p.logs);
@@ -2239,6 +2249,28 @@
       invoices: invoices
     };
   }
+
+  // Printed material a School Admin can reorder. The request is saved and Managers get an email.
+  function marketingForm(p) {
+    var row = function (key, label) {
+      return '<div class="qtyrow"><label for="mk-' + key + '">' + label + '</label><span class="qty"><button type="button" class="btn sm" data-action="mk-step" data-for="mk-' + key + '" data-by="-1" aria-label="Fewer: ' + label.toLowerCase() + '">-</button>' +
+        '<input id="mk-' + key + '" name="' + key + '" type="number" inputmode="numeric" min="0" max="10000" step="1" value="0">' +
+        '<button type="button" class="btn sm" data-action="mk-step" data-for="mk-' + key + '" data-by="1" aria-label="More: ' + label.toLowerCase() + '">+</button></span></div>';
+    };
+    return '<form id="mk-form" class="mkform" data-school-id="' + esc(p.schoolId) + '"><h3 style="margin:0;font-size:14px">Reorder printed material</h3>' +
+      row('rack', 'Rack cards') + row('posters', 'Posters') + row('other', 'Other') +
+      '<div class="field" id="mk-other-item" hidden><label for="mk-item">What is the other item?</label><input id="mk-item" name="what" maxlength="200" placeholder="For example, table tents"></div>' +
+      '<div class="field"><label for="mk-note">Note <span class="muted" style="font-weight:400">(optional)</span></label><textarea id="mk-note" name="note" rows="2" maxlength="1000" placeholder="When you need them, or where to send them"></textarea></div>' +
+      '<button type="submit" class="btn primary">Send request</button></form><div id="mk-past">' + marketingPast(p.marketing) + '</div>';
+  }
+  function marketingPast(list) {
+    if (!list || !list.length) return '';
+    return '<h3 style="margin:0 0 6px;font-size:14px">Past requests</h3>' + list.map(function (m) {
+      var bits = [m.rack ? fmtNum(m.rack) + ' rack cards' : '', m.posters ? fmtNum(m.posters) + ' posters' : '', m.other ? fmtNum(m.other) + ' ' + m.item : ''].filter(Boolean).join(', ');
+      return '<div class="small" style="padding:6px 0;border-top:1px solid var(--border)"><b>' + esc(bits) + '</b><div class="muted">' + esc(relTime(m.at)) + (m.by ? ' by ' + esc(m.by) : '') + '</div></div>';
+    }).join('');
+  }
+  function mkOtherShown() { var o = $('#mk-other'), f = $('#mk-other-item'); if (o && f) { f.hidden = !(Number(o.value) > 0); $('#mk-item').required = !f.hidden; } }
 
   var RENTAL_STATUS = { processing: ['Ordered', 'b-info'], 'on-hold': ['On hold', 'b-warn'], delivered: ['Delivered', 'b-good'], completed: ['Delivered', 'b-good'] };
   var SEASON_MONTHS = ['Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb'];
@@ -2323,24 +2355,24 @@
 
   function rentalRows(list) {
     var q = norm(state.rentQ || '');
-    var rows = list.filter(function (o) { return !q || norm(o.number + ' ' + o.lines.map(function (l) { return l.name + ' ' + l.term; }).join(' ')).indexOf(q) !== -1; });
-    if (!rows.length) return '<tr><td colspan="5"><div class="empty">' + (list.length ? 'No rentals match.' : 'No active rentals this season yet.') + '</div></td></tr>';
+    var rows = list.filter(function (o) { return !q || norm(o.number + ' ' + o.student + ' ' + o.hall + ' ' + o.room + ' ' + o.lines.map(function (l) { return l.name + ' ' + l.term; }).join(' ')).indexOf(q) !== -1; });
+    if (!rows.length) return '<tr><td colspan="8"><div class="empty">' + (list.length ? 'No rentals match.' : 'No active rentals this season yet.') + '</div></td></tr>';
     return rows.map(function (o) {
       var st = RENTAL_STATUS[o.status] || [o.status, 'b-mute'];
       var terms = o.lines.map(function (l) { return l.term; }).filter(function (t, i, all) { return t && all.indexOf(t) === i; }).join(', ');
-      return '<tr><td><b>#' + esc(o.number) + '</b></td><td class="small">' + esc(fmtYmd(o.placed)) + '</td>' +
-        '<td>' + o.lines.map(function (l) { return esc((l.qty !== 1 ? fmtNum(l.qty) + ' x ' : '') + l.name); }).join('<br>') + '</td>' +
-        '<td class="small">' + esc(terms || 'Not set') + '</td><td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td></tr>';
+      return '<tr data-f-hall="' + esc(o.hall) + '"><td><b>' + (o.student ? esc(o.student) : 'Not set') + '</b></td><td>' + hallRoom(o) + '</td>' +
+        '<td>' + o.lines.map(function (l) { return esc((l.qty !== 1 ? fmtNum(l.qty) + ' x ' : '') + l.name); }).join('<br>') + '</td><td>' + orNone(o.upgrades) + '</td><td>' + planBadge(o.plan) + '</td>' +
+        '<td class="small">' + esc(terms || 'Not set') + '</td><td><b>#' + esc(o.number) + '</b><div class="small muted">' + esc(fmtYmd(o.placed)) + '</div></td><td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td></tr>';
     }).join('');
   }
 
-  // Every active rental this season: orders only, no student details.
+  // Every active rental this season, with who it is for.
   function rentalsCard(p) {
     return '<section class="card" aria-labelledby="pt-rent"><div class="card-head" style="flex-wrap:wrap;gap:10px"><div><h2 id="pt-rent">Active rentals</h2>' +
       '<span class="small muted">' + fmtNum(p.rentals.length) + ' orders this season, newest first</span></div>' +
-      '<div class="row" style="gap:8px"><input type="search" id="rent-q" placeholder="Search order or product" aria-label="Search rentals" value="' + esc(state.rentQ || '') + '" style="width:220px">' +
+      '<div class="row" style="gap:8px"><input type="search" id="rent-q" placeholder="Search student, hall or item" aria-label="Search rentals" value="' + esc(state.rentQ || '') + '" style="width:220px">' +
       '<button type="button" class="btn" data-action="rentals-csv"' + (p.rentals.length ? '' : ' disabled') + '>' + icon('file', 16, 2) + 'Download CSV</button></div></div>' +
-      '<div class="scroll"><table data-tf="rentals" data-tf-cols="Term,Status" data-tf-q="0"><thead><tr><th>Order</th><th>Placed</th><th>Items</th><th>Term</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
+      '<div class="scroll"><table data-tf="rentals" data-tf-cols="Hall@hall,Item,Refund plan,Term,Status" data-tf-q="0"><thead><tr><th>Student</th><th>Hall and room</th><th>Item</th><th>Upgrades</th><th>Refund plan</th><th>Term</th><th>Order</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
   }
 
   /* ---------------------------------------------------------------- */
@@ -2354,7 +2386,11 @@
   }
   function hallRoom(r) { return esc([r.hall, r.room].filter(Boolean).join(', ')) || '<span class="muted">Not set</span>'; }
 
-  // Columns per table. staff: CM and Collection Logs with student details. portal: School Admins, no student details or pay.
+  // Rental Refund Plan. Blank means neither the order nor the log says.
+  function planBadge(v) { return v === 'Active' ? '<span class="badge sm b-good">Active</span>' : v === 'Inactive' ? '<span class="badge sm b-mute">Inactive</span>' : '<span class="muted small">Not set</span>'; }
+  function orNone(v) { return v ? esc(v) : '<span class="muted small">None</span>'; }
+
+  // Columns per table. staff: CM and Collection Logs with student details. portal: School Admins, no pay or staff notes.
   var LOG_COLS = {
     cm: [
       ['Student', function (r) { return '<b>' + esc(r.student || 'Not set') + '</b>' + (r.phone ? '<div class="small muted">' + esc(r.phone) + '</div>' : ''); }],
@@ -2381,7 +2417,10 @@
     portalCm: [
       ['Student', function (r) { return '<b>' + esc(r.student || 'Not set') + '</b>' + (r.phone ? '<div class="small muted">' + esc(r.phone) + '</div>' : ''); }],
       ['Hall and room', hallRoom],
-      ['Task', function (r) { return esc(r.action) + (r.upgrades ? '<div class="small muted">' + esc(r.upgrades) + '</div>' : ''); }],
+      ['Task', function (r) { return esc(r.action); }],
+      ['Item', function (r) { return r.item ? esc(r.item) : '<span class="muted small">Not set</span>'; }],
+      ['Upgrades', function (r) { return orNone(r.upgrades); }],
+      ['Refund plan', function (r) { return planBadge(r.plan); }],
       ['Added', function (r) { return '<span class="small">' + esc(r.added ? fmtYmd(r.added) : '') + '</span>'; }],
       ['Status', function (r) { return logStatusBadge(r.status); }],
       ['Completed', function (r) { return '<span class="small">' + esc(r.completed ? fmtYmd(r.completed) : '') + '</span>'; }]
@@ -2389,7 +2428,9 @@
     portalCollection: [
       ['Student', function (r) { return '<b>' + esc(r.student || 'Not set') + '</b>' + (r.phone ? '<div class="small muted">' + esc(r.phone) + '</div>' : ''); }],
       ['Hall and room', hallRoom],
-      ['Product', function (r) { return esc(r.product) + (r.upgrades ? '<div class="small muted">' + esc(r.upgrades) + '</div>' : ''); }],
+      ['Item', function (r) { return esc(r.product); }],
+      ['Upgrades', function (r) { return orNone(r.upgrades); }],
+      ['Refund plan', function (r) { return planBadge(r.plan); }],
       ['Run', function (r) { return esc(r.run); }],
       ['Status', function (r) { return logStatusBadge(r.status); }],
       ['Collected', function (r) { return '<span class="small">' + esc(r.collected ? fmtYmd(r.collected) : '') + '</span>'; }]
@@ -2450,13 +2491,13 @@
       kind: opts.kind || '', edits: opts.edits || null, editable: !!(opts.kind && opts.edits) };
     var t = state.logTables[id];
     var open = rows.filter(function (r) { return LOG_OPEN.test(r.status || ''); }).length;
-    var url = safeUrl(opts.url);
+    var url = noSheets() ? '' : safeUrl(opts.url);
     return '<section class="card span-all" aria-labelledby="' + id + '-h"><div class="card-head" style="flex-wrap:wrap;gap:10px"><div><h2 id="' + id + '-h">' + esc(title) + '</h2>' +
       '<span class="small muted">' + fmtNum(open) + ' open of ' + fmtNum(rows.length) + (opts.syncedAt ? ' · copied from the Sheet ' + esc(relTime(opts.syncedAt)) : '') + '</span></div>' +
       '<div class="row" style="gap:8px"><input type="search" class="log-q" data-log="' + id + '" placeholder="Search" aria-label="Search ' + esc(title) + '" value="' + esc(t.q) + '" style="width:200px">' +
       '<label class="checkline"><input type="checkbox" class="log-open" data-log="' + id + '"' + (t.openOnly ? ' checked' : '') + '> Open only</label>' +
       (url ? '<a class="btn sm" href="' + esc(url) + '" target="_blank" rel="noopener">Open Sheet' + icon('ext', 14, 2) + '</a>' : '') + '</div></div>' +
-      '<div class="scroll" style="max-height:520px;overflow:auto"><table data-tf="' + id + '-' + esc(norm(currentSchoolName() || '')) + '" data-tf-q="0" data-tf-cols="Hall@hall,Priority,Product,Run,Status' + (rows.some(function (r) { return r.completedBy || r.collectedBy; }) ? ',Done by@by' : '') + '"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c[0]) + '</th>'; }).join('') +
+      '<div class="scroll" style="max-height:520px;overflow:auto"><table data-tf="' + id + '-' + esc(norm(currentSchoolName() || '')) + '" data-tf-q="0" data-tf-cols="Hall@hall,Priority,Product,Item,Refund plan,Run,Status' + (rows.some(function (r) { return r.completedBy || r.collectedBy; }) ? ',Done by@by' : '') + '"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c[0]) + '</th>'; }).join('') +
       (t.editable ? '<th><span class="sr-only">Edit</span></th>' : '') + '</tr></thead>' +
       '<tbody id="' + id + '-rows">' + logRowsHtml(id) + '</tbody></table></div></section>';
   }
@@ -2519,7 +2560,7 @@
       logTableCard('lg-col', 'Collection Log', lr.collection, LOG_COLS.collection, { url: s.collectionLogUrl, syncedAt: lr.syncedAt, kind: 'collection', edits: edits });
   }
 
-  // School Admins: tasks and pickups without student details.
+  // School Admins: tasks and pickups at their school.
   function portalLogCards(lg) {
     if (!lg || (!(lg.cm || []).length && !(lg.collection || []).length)) return '';
     return '<div class="grid">' +
@@ -2530,10 +2571,10 @@
   function rentalsCsv() {
     var p = state.portal, s = state.data && state.data.schools[0];
     if (!p) return;
-    var rows = [['Order', 'Placed', 'Status', 'Product', 'Quantity', 'Term']];
+    var rows = [['Order', 'Placed', 'Status', 'Student', 'Hall', 'Room', 'Item', 'Quantity', 'Upgrades', 'Rental Refund Plan', 'Term']];
     p.rentals.forEach(function (o) {
       var st = (RENTAL_STATUS[o.status] || [o.status])[0];
-      o.lines.forEach(function (l) { rows.push([o.number, o.placed, st, l.name, l.qty, l.term]); });
+      o.lines.forEach(function (l) { rows.push([o.number, o.placed, st, o.student, o.hall, o.room, l.name, l.qty, o.upgrades, o.plan || 'Not set', l.term]); });
     });
     downloadCsv(((s ? s.name : 'School') + ' active rentals ' + todayYmd()).replace(/[^\w -]+/g, '') + '.csv', rows);
   }
@@ -2543,12 +2584,14 @@
   /* ---------------------------------------------------------------- */
 
   // The conversation box. mine is 'school' for School Admins and 'team' for our staff.
-  function threadBox(school, mine) {
-    var placeholder = mine === 'school' ? 'Write to College Products' : 'Reply to ' + school;
+  // channel: 'school' (School Admins and our team) or 'cm' (Campus Managers and Managers).
+  function threadBox(school, mine, channel) {
+    var cm = channel === 'cm';
+    var placeholder = mine === 'school' ? (cm ? 'Write to the managers' : 'Write to College Products') : 'Reply to ' + (cm ? 'the Campus Manager at ' : '') + school;
     return '<div class="stack" style="gap:14px"><div id="thread" class="thread" style="display:flex;flex-direction:column;gap:12px;max-height:460px;overflow:auto;padding:4px 2px" aria-live="polite"><div class="skel" style="height:80px"></div></div>' +
-      '<form id="msg-form" data-school="' + esc(school) + '" data-side="' + mine + '" style="display:flex;flex-direction:column;gap:8px">' +
+      '<form id="msg-form" data-school="' + esc(school) + '" data-side="' + mine + '" data-channel="' + (cm ? 'cm' : 'school') + '" style="display:flex;flex-direction:column;gap:8px">' +
       '<label class="sr-only" for="msg-body">Message</label><textarea id="msg-body" name="body" rows="3" maxlength="4000" required placeholder="' + esc(placeholder) + '"></textarea>' +
-      '<div class="row" style="justify-content:space-between;align-items:center"><span class="small muted">' + (mine === 'school' ? 'Our team gets an email and replies here.' : 'School Admins at this school get an email.') + '</span>' +
+      '<div class="row" style="justify-content:space-between;align-items:center"><span class="small muted">' + (mine === 'school' ? (cm ? 'Managers get an email and reply here.' : 'Our team gets an email and replies here.') : cm ? 'Campus Managers at this school get an email.' : 'School Admins at this school get an email.') + '</span>' +
       '<button type="submit" class="btn primary">' + icon('mail', 16, 2) + 'Send</button></div></form></div>';
   }
 
@@ -2566,35 +2609,48 @@
     box.scrollTop = box.scrollHeight;
   }
 
-  function loadThreadInto(school, mine) {
-    return PangiaDB.loadThread(school).then(function (rows) { paintThread(rows, mine); }, function (err) {
+  function loadThreadInto(school, mine, channel) {
+    return PangiaDB.loadThread(school, channel).then(function (rows) { paintThread(rows, mine); }, function (err) {
       var b = $('#thread'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
     });
   }
 
-  function viewMessages(school) {
-    return '<header class="pagehead"><div class="titles"><h1 class="h1">Messages</h1><p class="sub">Conversations with school housing staff. Newest first.</p></div></header>' +
+  // Campus Managers only have their own conversation. Managers switch between the two. Customer Success has the school one.
+  function msgChannel(route) { return role() === 'Campus Manager' ? 'cm' : isManager() && route.query && route.query['with'] === 'cm' ? 'cm' : 'school'; }
+  function msgHref(school, channel) { return '#/messages' + (school ? '/' + encodeURIComponent(school) : '') + (channel === 'cm' && isManager() ? '?with=cm' : ''); }
+
+  function viewMessages(school, channel) {
+    var mineCm = role() === 'Campus Manager', cm = channel === 'cm';
+    if (mineCm && !school && state.data.schools.length === 1) school = state.data.schools[0].name;
+    var tab = function (ch, label) { return '<a class="seg" style="text-decoration:none" href="' + msgHref('', ch) + '"' + (channel === ch ? ' aria-current="page"' : '') + '>' + label + '</a>'; };
+    var pick = isManager() && cm ? '<label class="field" style="margin:0 0 10px"><span class="small muted">Write to a school\'s Campus Manager</span><select id="msg-pick"><option value="">Pick a school</option>' + state.data.schools.map(function (s) { return '<option' + (norm(s.name) === norm(school) ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select></label>' : '';
+    return '<header class="pagehead"><div class="titles"><h1 class="h1">Messages</h1><p class="sub">' + (mineCm ? 'Your conversation with the College Products managers.' : cm ? 'Conversations with Campus Managers. Newest first.' : 'Conversations with school housing staff. Newest first.') + '</p></div></header>' +
+      (isManager() ? '<nav class="segbar" aria-label="Who you are writing with" style="margin-bottom:16px">' + tab('school', 'School staff') + tab('cm', 'Campus Managers') + '</nav>' : '') +
       '<div class="row" style="align-items:flex-start;gap:20px">' +
-      '<section class="card" style="flex:1 1 300px;gap:4px" aria-label="Schools with messages"><div id="threads"><div class="skel" style="height:240px"></div></div></section>' +
+      '<section class="card" style="flex:1 1 300px;gap:4px" aria-label="Schools with messages">' + pick + '<div id="threads"><div class="skel" style="height:240px"></div></div></section>' +
       '<section class="card" style="flex:2 1 480px" aria-labelledby="msg-h">' +
-      (school ? '<div class="card-head"><h2 id="msg-h">' + esc(school) + '</h2><a href="' + schoolHref(school) + '">School page</a></div>' + threadBox(school, 'team')
+      (school ? '<div class="card-head"><h2 id="msg-h">' + esc(school) + '</h2><a href="' + schoolHref(school) + '">School page</a></div>' + threadBox(school, mineCm ? 'school' : 'team', channel)
         : '<h2 id="msg-h" class="sr-only">Conversation</h2><div class="empty">Pick a school to read and reply.</div>') + '</section></div>';
   }
 
-  function loadMessagesPage(school) {
-    PangiaDB.loadThreads(dbAppNames()).then(function (list) {
+  function loadMessagesPage(school, channel) {
+    var mineCm = role() === 'Campus Manager';
+    if (mineCm && !school && state.data.schools.length === 1) school = state.data.schools[0].name;
+    PangiaDB.loadThreads(dbAppNames(), channel).then(function (list) {
       var b = $('#threads');
       if (!b) return;
+      // A Campus Manager can start a conversation, so all their schools are listed.
+      if (mineCm) state.data.schools.forEach(function (s) { if (!list.some(function (t) { return norm(t.school) === norm(s.name); })) list.push({ school: s.name, at: '', side: '', author: '', preview: 'No messages yet' }); });
       b.innerHTML = list.length ? list.map(function (t) {
-        var waiting = t.side === 'school';
-        return '<a class="rowlink" href="#/messages/' + encodeURIComponent(t.school) + '"' + (norm(t.school) === norm(school) ? ' aria-current="page"' : '') + '><span class="t"><b>' + esc(t.school) + '</b>' +
+        var waiting = t.side === (mineCm ? 'team' : 'school');
+        return '<a class="rowlink" href="' + msgHref(t.school, channel) + '"' + (norm(t.school) === norm(school) ? ' aria-current="page"' : '') + '><span class="t"><b>' + esc(t.school) + '</b>' +
           '<span class="small muted">' + esc((t.author ? t.author + ': ' : '') + t.preview) + '</span></span>' +
-          '<span style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span class="small muted">' + esc(relTime(t.at)) + '</span>' + (waiting ? '<span class="badge b-warn">Needs reply</span>' : '') + '</span></a>';
-      }).join('') : '<div class="empty">No messages yet. When a school writes in, it shows up here.</div>';
+          '<span style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span class="small muted">' + (t.at ? esc(relTime(t.at)) : '') + '</span>' + (waiting ? '<span class="badge ' + (mineCm ? 'b-info">Replied' : 'b-warn">Needs reply') + '</span>' : '') + '</span></a>';
+      }).join('') : '<div class="empty">No messages yet. When ' + (channel === 'cm' ? 'a Campus Manager' : 'a school') + ' writes in, it shows up here.</div>';
     }, function (err) {
       var b = $('#threads'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
     });
-    if (school) loadThreadInto(school, 'team');
+    if (school) loadThreadInto(school, mineCm ? 'school' : 'team', channel);
   }
 
   /* ---------------------------------------------------------------- */
@@ -2612,7 +2668,7 @@
       return '<article class="card" style="gap:20px;border-radius:22px"><a class="rowlink" style="margin:0;padding:0" href="' + schoolHref(s.name) + '">' + ring(s.health ? s.health.score : null, 56) +
         '<span class="t"><b style="font-family:var(--display);font-size:20px;font-weight:800">' + esc(s.name) + '</b><span class="row" style="gap:6px">' + contractBadge(s.contract) + '<span class="badge b-info">' + esc(tasks) + '</span></span></span>' + icon('chev') + '</a>' +
         '<div style="display:flex;flex-direction:column;gap:14px"><span class="small muted" style="font-weight:600;text-transform:uppercase;letter-spacing:.06em;font-size:12px">Stock coverage</span>' + stock + '</div>' +
-        logTiles(s, false) + '</article>';
+        appTiles() + '</article>';
     }).join('');
     return '<header class="pagehead"><div class="titles"><span class="eyebrow">' + esc(today()) + '</span><h1 class="h1">' + greeting() + ', ' + esc(firstName(d.user.name)) + '</h1></div></header>' +
       seasonHero(true) +
@@ -5155,7 +5211,7 @@
         items.push({ group: 'People', tag: initials(ct.name), label: ct.name, sub: [ct.role, ct.title, ct.school].filter(Boolean).join(' · '), href: schoolHref(ct.school) + '?contact=' + encodeURIComponent(ct.id), words: ct.email + ' ' + ct.phone, contactSchool: ct.school });
       });
     }
-    d.schools.forEach(function (s) {
+    if (!noSheets()) d.schools.forEach(function (s) {
       ['cm', 'delivery', 'collection'].forEach(function (t) {
         var u = safeUrl(s[LOG_FIELD[t]]);
         if (u) items.push({ group: 'Logs', tag: t === 'cm' ? 'CM' : t === 'delivery' ? 'DL' : 'CL', label: s.name + ' ' + LOG_NAMES[t], sub: 'Opens in Google Sheets', href: u, external: true });
@@ -5315,6 +5371,12 @@
         toast('Thanks. Our team will reach out to set up a time.');
         loadThreadInto(state.data.schools[0].name, 'school');
       }, function (err) { el.disabled = false; toast(err.message || 'That did not go through. Please try again.', true); });
+      return;
+    }
+    if (name === 'mk-step' && el) {
+      var mq = document.getElementById(el.getAttribute('data-for'));
+      // Rack cards move by 25, everything else by 1. Any number can be typed.
+      if (mq) { mq.value = Math.max(0, Math.min(10000, (Math.floor(Number(mq.value)) || 0) + Number(el.getAttribute('data-by')) * (mq.name === 'rack' ? 25 : 1))); mkOtherShown(); }
       return;
     }
     if (name === 'edit-log' && el) return openLogEditModal(el.getAttribute('data-log'), Number(el.getAttribute('data-i')));
@@ -5564,6 +5626,8 @@
     } else if (e.target.classList && e.target.classList.contains('log-q')) {
       var lq = e.target.getAttribute('data-log');
       if (state.logTables && state.logTables[lq]) { state.logTables[lq].q = e.target.value; var lb = document.getElementById(lq + '-rows'); if (lb) lb.innerHTML = logRowsHtml(lq); }
+    } else if (e.target.id === 'mk-other') {
+      mkOtherShown();
     } else if (e.target.id === 'rent-q') {
       state.rentQ = e.target.value;
       var rr = $('#rent-rows');
@@ -5729,19 +5793,32 @@
       });
       return;
     }
+    if (form.id === 'mk-form') {
+      e.preventDefault();
+      var mf = form.elements, mn = function (k) { return Math.max(0, Math.floor(Number(mf[k].value)) || 0); };
+      var req = { rack: mn('rack'), posters: mn('posters'), other: mn('other'), item: mf.what.value.trim(), note: mf.note.value.trim() };
+      if (!(req.rack + req.posters + req.other)) return toast('Pick a quantity for at least one item.', true);
+      var mkb = form.querySelector('[type="submit"]'), mkId = form.getAttribute('data-school-id');
+      mkb.disabled = true;
+      PangiaDB.requestMarketing(mkId, req).then(function () {
+        form.reset(); mkOtherShown(); mkb.disabled = false;
+        toast('Request sent. Our managers get an email.');
+        return PangiaDB.marketingRequests(mkId).then(function (l) { var mp = $('#mk-past'); if (mp) mp.innerHTML = marketingPast(l); }, function () { /* the request itself went through */ });
+      }, function (err) { mkb.disabled = false; toast(err.message, true); });
+      return;
+    }
     if (form.id === 'msg-form') {
       e.preventDefault();
       var mbody = form.elements.body.value.trim();
-      var mschool = form.getAttribute('data-school'), mside = form.getAttribute('data-side');
+      var mschool = form.getAttribute('data-school'), mside = form.getAttribute('data-side'), mch = form.getAttribute('data-channel') || 'school';
       if (!mbody) return;
       var mbtn = form.querySelector('[type="submit"]');
       mbtn.disabled = true;
-      PangiaDB.sendMessage(mschool, mbody).then(function () {
+      PangiaDB.sendMessage(mschool, mbody, mch).then(function () {
         form.elements.body.value = '';
         mbtn.disabled = false;
         toast('Message sent');
-        loadThreadInto(mschool, mside);
-        if (parseRoute().name === 'messages') loadMessagesPage('');
+        if (parseRoute().name === 'messages') loadMessagesPage(mschool, mch); else loadThreadInto(mschool, mside, mch);
       }).catch(function (err) {
         mbtn.disabled = false;
         toast(err.message, true);
@@ -6045,6 +6122,7 @@
     tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')).q = e.target.value; tfAll();
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'msg-pick') { if (e.target.value) location.hash = msgHref(e.target.value, 'cm'); return; }
     if (!e.target.classList || !e.target.classList.contains('tf-sel')) return;
     var st = tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')), c = e.target.getAttribute('data-col');
     if (e.target.value) st.sel[c] = e.target.value; else delete st.sel[c];
