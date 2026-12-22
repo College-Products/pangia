@@ -87,14 +87,14 @@ async function customerKey(email: string): Promise<string | null> {
   return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Shelf or Ladder upgrades chosen with a line (parseUpgradeAddon in the Inventory Sync script). */
+/** Shelf and Ladder upgrades chosen with a line. One option can hold both ("Shelf, Ladder"), and each one counts. */
 function upgradeAddons(li: Woo): string[] | null {
   const out: string[] = [];
   for (const m of li.meta_data || []) {
     if (!/upgrade/i.test(String(m.key))) continue;
     const text = typeof m.value === "string" ? m.value : JSON.stringify(m.value);
     if (/ladder/i.test(text)) out.push("Ladder");
-    else if (/shelf/i.test(text)) out.push("Shelf");
+    if (/shelf/i.test(text)) out.push("Shelf");
   }
   return out.length ? out : null;
 }
