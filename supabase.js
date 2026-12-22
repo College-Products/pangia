@@ -587,7 +587,12 @@
             if (live(c.status) && !live(pick.status)) { pick = c; return; }
             if (live(c.status) === live(pick.status) && c.end > pick.end) pick = c;
           });
-          if (pick) out.current[name] = { school: name, status: pick.status, daysLeft: pick.daysLeft, start: pick.start, end: pick.end, pdf: pick.pdf, type: pick.type, note: pick.note };
+          // Already renewed: a contract that follows on within a month counts as one continuous term.
+          var next = pick && live(pick.status) ? list.filter(function (c) {
+            return c.status === 'Pending' && c.end > pick.end && (new Date(c.start + 'T00:00:00') - new Date(pick.end + 'T00:00:00')) / 86400000 <= 31;
+          }).sort(function (x, y) { return x.start.localeCompare(y.start); })[0] : null;
+          if (next) pick = Object.assign({}, pick, { status: next.daysLeft <= RENEWAL_WINDOW_DAYS ? 'Renewing soon' : 'Active', end: next.end, daysLeft: next.daysLeft, renewed: next.start });
+          if (pick) out.current[name] = { school: name, renewed: pick.renewed || '', status: pick.status, daysLeft: pick.daysLeft, start: pick.start, end: pick.end, pdf: pick.pdf, type: pick.type, note: pick.note };
           if (appNames.indexOf(name) === -1) out.dbOnly.push(name);
         });
         if (!r[1].error) {

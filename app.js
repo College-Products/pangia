@@ -585,7 +585,7 @@
     function shape(c) {
       if (!c) return null;
       var o = { status: c.status, daysLeft: c.daysLeft, end: c.end, type: c.type };
-      if (has('contract.dates')) o.start = c.start;
+      if (has('contract.dates')) { o.start = c.start; o.renewed = c.renewed || ''; }
       if (has('contract.docs')) { o.pdf = c.pdf; o.note = c.note; }
       if (mgr) o.school = c.school;
       return o;
@@ -997,7 +997,7 @@
     var html;
     if (route.name === 'school' && r !== 'School Admin') html = viewSchoolShell(route.school);
     else if (route.name === 'schools') html = viewSchools();
-    else if (route.name === 'contracts') html = viewContracts(route.query.school);
+    else if (route.name === 'contracts') html = viewContracts();
     else if (route.name === 'contacts') {
       if (route.query.school != null) { state.contactSchool = route.query.school; state.contactFilter = 'all'; }
       if (route.query.filter) state.contactFilter = route.query.filter;
@@ -1029,6 +1029,8 @@
     if (useDb()) { applySchoolTheme(); fillLogos(); }
     if (route.name === 'school' && r !== 'School Admin') loadSchool(route.school);
     if (route.name === 'map') initMap(route.query);
+    // "Add contract" links from a school open the form once, with that school filled in.
+    if (route.name === 'contracts' && route.query.school != null && isManager()) { history.replaceState(null, '', '#/contracts'); openContractModal(route.query.school); }
     if (route.name === 'season') { loadSeason(); startSeasonRefresh(); }
     if (route.name === 'onboarding') loadOnboarding();
     if (route.name === 'team') loadTeamPage();
@@ -2718,36 +2720,120 @@
   /* Contracts (Manager)                                              */
   /* ---------------------------------------------------------------- */
 
-  function viewContracts(preselect) {
-    var schools = state.data.schools;
+  // Months left, in words a person would use.
+  function timeLeft(c) {
+    if (!c || !c.end) return '';
+    var n = c.daysLeft != null ? c.daysLeft : Math.round((new Date(c.end + 'T00:00:00') - new Date(todayYmd() + 'T00:00:00')) / 86400000), d = Math.abs(n);
+    var t = d < 1 ? 'today' : d < 90 ? d + (d === 1 ? ' day' : ' days') : d < 700 ? Math.round(d / 30.4) + ' months' : (d / 365.25).toFixed(1).replace('.0', '') + ' years';
+    return d < 1 ? 'Ends today' : n < 0 ? 'Ended ' + t + ' ago' : t;
+  }
+  function addMonths(ymd, n) {
+    var p = ymd.split('-').map(Number), first = new Date(Date.UTC(p[0], p[1] - 1 + n, 1));
+    var last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+    first.setUTCDate(Math.min(p[2], last));
+    return first.toISOString().slice(0, 10);
+  }
+  // Suggested dates for a renewal: starts where the last one ended, and runs as long.
+  function renewalDates(c) {
+    if (!c || !c.start || !c.end || c.status === 'Expired') return { start: '', end: '' };
+    var base = c.start, full = state.dbContracts && state.dbContracts.periods[c.school] || [];
+    var last = full.filter(function (x) { return x.end === c.end; })[0]; if (last) base = last.start;
+    var s = base.split('-').map(Number), e = c.end.split('-').map(Number);
+    var months = Math.max(1, Math.round((e[0] - s[0]) * 12 + (e[1] - s[1]) + (e[2] - s[2]) / 30));
+    var next = new Date(c.end + 'T00:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
+    return { start: s[2] === e[2] ? c.end : next.toISOString().slice(0, 10), end: addMonths(c.end, months) };
+  }
+  function contractPdf(s) {
+    var docs = state.dbContracts && state.dbContracts.docs[s.name] || [];
+    return safeUrl(s.contract && s.contract.pdf) || safeUrl((docs.filter(function (d) { return d.signed; })[0] || docs[0] || {}).url);
+  }
+
+  function openContractModal(school, renew) {
+    if (!isManager()) return;
+    closePalette();
+    var s = state.data.schools.filter(function (x) { return norm(x.name) === norm(school); })[0], c = s && s.contract;
+    var v = renew ? renewalDates(c) : { start: '', end: '' };
+    state.modal = true;
+    $('#palette-root').innerHTML = '<div class="overlay" data-action="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="add-h">' +
+      '<div class="card-head"><h2 id="add-h" style="font-family:var(--display);font-size:20px;font-weight:800">' + (renew ? 'Renew contract' : 'Add a contract') + '</h2>' +
+      '<button type="button" class="copybtn" data-action="close-modal" aria-label="Close">' + icon('x', 18, 2) + '</button></div>' +
+      '<form class="form" id="contract-form" novalidate><div class="fields">' +
+      '<div class="field full"><label for="c-school">School</label><input id="c-school" name="school" list="c-schools" required autocomplete="off" placeholder="Pick a school, or type a new lease school" value="' + esc(school || '') + '"' + (renew ? ' readonly' : '') + '><datalist id="c-schools">' +
+      state.data.schools.map(function (x) { return '<option value="' + esc(x.name) + '"></option>'; }).join('') + '</datalist></div>' +
+      '<div class="field full"><label for="c-type">Contract type</label><select id="c-type" name="type"><option>Rental</option><option' + (c && c.type === 'Lease' ? ' selected' : '') + '>Lease</option></select></div>' +
+      '<div class="field"><label for="c-start">Start date</label><input id="c-start" name="start" type="date" required value="' + esc(v.start) + '"></div>' +
+      '<div class="field"><label for="c-end">End date</label><input id="c-end" name="end" type="date" required value="' + esc(v.end) + '"></div>' +
+      (renew && v.start ? '<p class="small muted full" style="margin:-8px 0 0">Suggested from the last contract, same length. Check the dates against the signed copy.</p>' : '') +
+      '<div class="field full"><label for="c-pdf">Signed contract PDF link <span class="muted" style="font-weight:400">(optional)</span></label><input id="c-pdf" name="pdf" type="url" placeholder="Paste a Google Drive sharing link"></div>' +
+      '</div><div class="formfoot" style="border:0;padding:0"><span class="small muted">Past contracts are kept as history.</span><button type="submit" class="btn primary">Save contract</button></div></form></div></div>';
+    var f = $(school ? '#c-start' : '#c-school'); if (f) f.focus();
+  }
+
+  // The next 12 months, with how many contracts end in each. Picking a month lists the schools.
+  function contractMonths(schools) {
+    var now = new Date(), cells = [], max = 1;
+    for (var i = 0; i < 12; i++) {
+      var d = new Date(now.getFullYear(), now.getMonth() + i, 1), key = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
+      var list = schools.filter(function (s) { return s.contract && s.contract.status !== 'Expired' && String(s.contract.end).slice(0, 7) === key; });
+      max = Math.max(max, list.length);
+      cells.push({ key: key, d: d, list: list });
+    }
+    var open = cells.filter(function (c) { return c.key === state.ctMonth && c.list.length; })[0];
+    return '<div class="ctm-row" role="group" aria-label="Contracts ending in the next 12 months">' + cells.map(function (c, i) {
+      var label = c.d.toLocaleDateString('en-US', { month: 'short' }), n = c.list.length;
+      return '<button type="button" class="ctm" data-action="ct-month" data-m="' + c.key + '"' + (n ? '' : ' disabled') + ' aria-expanded="' + (open === c) + '" aria-label="' + esc(c.d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) + ': ' + n + (n === 1 ? ' contract ends' : ' contracts end')) + '">' +
+        '<b>' + (n || '') + '</b><i style="height:' + (n ? Math.max(8, Math.round(n / max * 44)) : 3) + 'px"></i><span>' + label + (i === 0 || c.d.getMonth() === 0 ? '<small>' + c.d.getFullYear() + '</small>' : '') + '</span></button>';
+    }).join('') + '</div>' + (open ? '<div class="ctm-list">' + open.list.sort(function (x, y) { return x.contract.end.localeCompare(y.contract.end); }).map(function (s) {
+      return '<a class="chip" style="text-decoration:none" href="' + schoolHref(s.name) + '">' + esc(s.name) + ' · ' + esc(fmtYmd(s.contract.end)) + '</a>'; }).join('') + '</div>' : '');
+  }
+
+  function viewContracts() {
+    var schools = state.data.schools, mgr = isManager();
     var rank = { 'Renewing soon': 0, 'Expired': 1, 'Pending': 2, 'Active': 3 };
+    var stOf = function (s) { return s.contract ? s.contract.status : 'No contract'; };
     var sorted = schools.slice().sort(function (a, b) {
       var ra = a.contract ? rank[a.contract.status] : 4, rb = b.contract ? rank[b.contract.status] : 4;
       if (ra !== rb) return ra - rb;
       if (a.contract && b.contract) return new Date(a.contract.end) - new Date(b.contract.end);
       return a.name.localeCompare(b.name);
     });
-    var opts = schools.map(function (s) { return '<option value="' + esc(s.name) + '"></option>'; }).join('');
-    if (!isManager()) {
-      return '<header class="pagehead"><div class="titles"><h1 class="h1">Contracts</h1><p class="sub">Contract status for every school, renewals first. Open a school to see its signed PDFs.</p></div></header>' +
-        '<section class="card" style="gap:0"><div data-tf="contracts" data-tf-cols="Status@status">' + sorted.map(function (s) {
-          return '<a class="rowlink" data-f-status="' + esc(s.contract ? s.contract.status : 'No contract') + '" href="' + schoolHref(s.name) + '"><span class="t"><b>' + esc(s.name) + '</b><span>' + esc(contractNote(s.contract) || 'No contract on file') + '</span></span>' + contractBadge(s.contract) + '</a>';
-        }).join('') + '</div></section>';
-    }
-    return '<header class="pagehead"><div class="titles"><h1 class="h1">Contracts</h1><p class="sub">Status comes from the dates, so it stays current on its own. Renewal reminders are emailed 60 and 30 days out.</p></div></header>' +
-      '<div class="grid-2">' +
-      '<section class="card" aria-labelledby="add-h"><h2 id="add-h">Add a contract</h2>' +
-      '<form class="form" id="contract-form" novalidate><div class="fields">' +
-      '<div class="field full"><label for="c-school">School</label><input id="c-school" name="school" list="c-schools" required autocomplete="off" placeholder="Pick a school, or type a new lease school" value="' + esc(preselect || '') + '"><datalist id="c-schools">' + opts + '</datalist></div>' +
-      '<div class="field full"><label for="c-type">Contract type</label><select id="c-type" name="type"><option>Rental</option><option>Lease</option></select></div>' +
-      '<div class="field"><label for="c-start">Start date</label><input id="c-start" name="start" type="date" required></div>' +
-      '<div class="field"><label for="c-end">End date</label><input id="c-end" name="end" type="date" required></div>' +
-      '<div class="field full"><label for="c-pdf">Signed contract PDF link <span class="muted" style="font-weight:400">(optional)</span></label><input id="c-pdf" name="pdf" type="url" placeholder="Paste a Google Drive sharing link"></div>' +
-      '</div><div class="formfoot" style="border:0;padding:0"><span class="small muted">Past contracts are kept as history.</span><button type="submit" class="btn primary">' + icon('plus', 16, 2) + 'Save contract</button></div></form></section>' +
-      '<section class="card" style="gap:0"><div class="card-head" style="margin-bottom:8px"><h2>All schools</h2><span class="hint">Renewals first</span></div><div data-tf="contracts" data-tf-cols="Status@status">' +
-      sorted.map(function (s) {
-        return '<a class="rowlink" data-f-status="' + esc(s.contract ? s.contract.status : 'No contract') + '" href="' + schoolHref(s.name) + '"><span class="t"><b>' + esc(s.name) + '</b><span>' + esc(contractNote(s.contract) || 'No contract on file') + '</span></span>' + contractBadge(s.contract) + '</a>';
-      }).join('') + '</div></section></div>';
+    var of = function (st) { return sorted.filter(function (s) { return stOf(s) === st; }); };
+    var soon = of('Renewing soon'), cur = tfState('contracts').sel.Status || '';
+    var kpi = function (st, label, note, tone) {
+      return '<button type="button" class="kpi kpibtn' + (tone && of(st).length ? ' ' + tone : '') + '" data-action="ct-status" data-status="' + st + '" aria-pressed="' + (cur === st) + '"><span class="label">' + label + '</span><span class="value">' + of(st).length + '</span><span class="small muted">' + esc(note) + '</span></button>';
+    };
+    var row = function (s) {
+      var c = s.contract, pdf = contractPdf(s), term = '<span class="muted">Not set</span>';
+      if (c && c.end) {
+        var t0 = c.start ? new Date(c.start + 'T00:00:00') : null, t1 = new Date(c.end + 'T00:00:00');
+        var pct = t0 && t1 > t0 ? Math.max(0, Math.min(100, Math.round((Date.now() - t0) / (t1 - t0) * 100))) : null;
+        term = '<span class="ct-term">' + (c.start ? esc(fmtYmd(c.start)) + ' to ' : 'Ends ') + esc(fmtYmd(c.end)) + '</span>' +
+          (pct != null ? '<div class="sprog ct-bar" aria-hidden="true"><i' + (c.status === 'Expired' ? ' class="bad"' : '') + ' style="width:' + pct + '%"></i></div>' : '') +
+          (c.renewed ? '<div class="small muted">Renewed from ' + esc(fmtYmd(c.renewed)) + '</div>' : '');
+      }
+      var act = !mgr ? '' : !c ? '<button type="button" class="btn sm" data-action="ct-add" data-school="' + esc(s.name) + '">Add contract</button>'
+        : c.status === 'Renewing soon' || c.status === 'Expired' ? '<button type="button" class="btn sm primary" data-action="ct-renew" data-school="' + esc(s.name) + '">Renew</button>' : '';
+      return '<tr data-f-status="' + esc(stOf(s)) + '" data-f-type="' + esc(c && c.type || '') + '" data-f-ends="' + esc(c && c.end ? c.end.slice(0, 4) : '') + '" data-f-pdf="' + (pdf ? 'Linked' : 'Missing') + '">' +
+        '<td><a class="ct-school" href="' + schoolHref(s.name) + '">' + esc(s.name) + '</a></td><td>' + (c && c.type ? esc(c.type) : '') + '</td><td>' + (c ? term : '') + '</td>' +
+        '<td>' + esc(timeLeft(c)) + '</td><td><span class="badge ' + (c ? CONTRACT_CLASS[c.status] || 'b-mute' : 'b-mute') + '">' + esc(stOf(s)) + '</span></td>' +
+        '<td>' + (pdf ? '<a href="' + esc(pdf) + '" target="_blank" rel="noopener" aria-label="Open contract PDF for ' + esc(s.name) + '">Open' + icon('ext', 13, 2) + '</a>' : '<span class="muted small">Missing</span>') + '</td>' +
+        (mgr ? '<td style="text-align:right">' + act + '</td>' : '') + '</tr>';
+    };
+    return '<header class="pagehead"><div class="titles"><h1 class="h1">Contracts</h1><p class="sub">Status comes from the dates, so it stays current on its own.' + (mgr ? ' Renewal reminders are emailed 60 and 30 days out.' : '') + '</p></div>' +
+      (mgr ? '<button type="button" class="btn primary" data-action="ct-add">' + icon('plus', 16, 2) + 'Add contract</button>' : '') + '</header>' +
+      '<section class="kpis ct-kpis" aria-label="Filter by status">' +
+      kpi('Renewing soon', 'Renewing soon', soon.length ? soon[0].name + ' in ' + soon[0].contract.daysLeft + ' days' : 'Nothing due in 90 days', 'warn') +
+      kpi('Expired', 'Expired', of('Expired').length ? 'Renew or close out' : 'None', 'bad') +
+      kpi('Active', 'Active', 'More than 90 days left') +
+      kpi('No contract', 'No contract on file', 'Schools with nothing saved') + '</section>' +
+      '<section class="card" aria-labelledby="ctm-h"><div class="card-head"><h2 id="ctm-h">Ending in the next 12 months</h2><span class="hint">Pick a month to see the schools</span></div><div id="ct-months">' + contractMonths(schools) + '</div></section>' +
+      '<section class="tablecard" aria-label="All contracts"><div class="scroll"><table class="cttable" data-tf="contracts" data-tf-page="25" data-tf-cols="Status@status,Type@type,Ends@ends,PDF@pdf"><thead><tr><th>School</th><th>Type</th><th>Term</th><th>Time left</th><th>Status</th><th>PDF</th>' + (mgr ? '<th><span class="sr-only">Action</span></th>' : '') + '</tr></thead><tbody>' +
+      sorted.map(row).join('') + '</tbody></table></div></section>';
+  }
+  // The number cards and the Status dropdown are the same filter, so they always agree.
+  function ctSync() {
+    var cur = tfState('contracts').sel.Status || '';
+    document.querySelectorAll('[data-action="ct-status"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-status') === cur)); });
   }
 
   /* ---------------------------------------------------------------- */
@@ -5267,7 +5353,7 @@
     if (can('contacts.edit')) items.push({ group: 'Actions', tag: icon('plus', 16), label: 'Add a contact', sub: 'Contacts', action: 'add-contact', raw: true });
     if (can('storage.edit')) items.push({ group: 'Actions', tag: icon('plus', 16), label: 'Add a storage location', sub: 'Storage', action: 'add-storage', raw: true });
     if (r === 'Manager') {
-      items.push({ group: 'Actions', tag: icon('plus', 16), label: 'Add a contract', sub: 'Contracts', href: '#/contracts', raw: true });
+      items.push({ group: 'Actions', tag: icon('plus', 16), label: 'Add a contract', sub: 'Contracts', href: '#/contracts?school=', raw: true });
       items.push({ group: 'Actions', tag: icon('refresh', 16), label: 'Refresh the directory', sub: 'Re-read logs, inventory and contracts', action: 'refresh', raw: true });
     }
     items.push({ group: 'Actions', tag: icon(isDark() ? 'sun' : 'moon', 16), label: isDark() ? 'Switch to light mode' : 'Switch to dark mode', sub: 'Appearance', action: 'theme', raw: true });
@@ -5387,6 +5473,20 @@
         toast('Thanks. Our team will reach out to set up a time.');
         loadThreadInto(state.data.schools[0].name, 'school');
       }, function (err) { el.disabled = false; toast(err.message || 'That did not go through. Please try again.', true); });
+      return;
+    }
+    if (name === 'ct-add' || name === 'ct-renew') return openContractModal(el ? el.getAttribute('data-school') || '' : '', name === 'ct-renew');
+    if (name === 'ct-status' && el) {
+      var cst = tfState('contracts'), cv = el.getAttribute('data-status');
+      if (cst.sel.Status === cv) delete cst.sel.Status; else cst.sel.Status = cv;
+      cst.page = 1; tfAll(); ctSync();
+      return;
+    }
+    if (name === 'ct-month' && el) {
+      var cm = el.getAttribute('data-m');
+      state.ctMonth = state.ctMonth === cm ? '' : cm;
+      $('#ct-months').innerHTML = contractMonths(state.data.schools);
+      var cmb = document.querySelector('.ctm[data-m="' + cm + '"]'); if (cmb) cmb.focus();
       return;
     }
     if (name === 'mk-step' && el) {
@@ -5995,8 +6095,9 @@
         PangiaDB.addContract(data).then(function () {
           return withDbContracts(state.data).then(function () {
             state.schoolCache = {};
+            closeModal();
             toast('Contract saved for ' + data.school);
-            location.hash = schoolHref(data.school);
+            renderRoute();
           });
         }).catch(function (err) {
           b.disabled = false; b.textContent = 'Save contract';
@@ -6007,8 +6108,9 @@
       api('addContract', data).then(function (res) {
         state.data = res;
         state.schoolCache = {};
+        closeModal();
         toast('Contract saved for ' + data.school);
-        location.hash = schoolHref(data.school);
+        renderRoute();
       }).catch(function (err) {
         b.disabled = false; b.textContent = 'Save contract';
         if (err.code !== 'auth_expired') toast(err.message, true);
@@ -6179,6 +6281,7 @@
     if (e.target.value) st.sel[c] = e.target.value; else delete st.sel[c];
     st.page = 1;
     tfAll();
+    ctSync();
   });
   document.addEventListener('click', function (e) {
     var pb = e.target.closest && e.target.closest('.pgbtn');
@@ -6199,6 +6302,7 @@
     state.tf[bar.getAttribute('data-tf-for')] = { q: '', sel: {} };
     var q = bar.querySelector('.tf-q'); if (q) q.value = '';
     tfAll();
+    ctSync();
     (q || bar.querySelector('.tf-sel') || bar).focus();
   });
 
