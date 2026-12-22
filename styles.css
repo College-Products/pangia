@@ -710,6 +710,7 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
 .btn.primary[data-fx]:not([disabled]):is(:hover, :focus-visible) { background: var(--accent); }
 .btn[data-fx="bad"]:not([disabled]):is(:hover, :focus-visible)::before, .btn[data-fx="good"]:not([disabled]):is(:hover, :focus-visible)::before { clip-path: circle(150% at var(--fx-x, 50%) var(--fx-y, 50%)); }
 .hero .btn[data-fx]:is(:hover, :focus-visible), .banner .btn[data-fx]:is(:hover, :focus-visible) { background: #FFFFFF; }
+.hero .btn.ghost[data-fx="none"]:is(:hover, :focus-visible) { color: #0B2E4C; border-color: #FFFFFF; }
 @media (prefers-reduced-motion: reduce) {
   .btn, .iconbtn { transform: none !important; }
   .btn[data-fx]::before { transition: none; }
