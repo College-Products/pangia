@@ -2372,7 +2372,7 @@
       '<span class="small muted">' + fmtNum(p.rentals.length) + ' orders this season, newest first</span></div>' +
       '<div class="row" style="gap:8px"><input type="search" id="rent-q" placeholder="Search student, hall or item" aria-label="Search rentals" value="' + esc(state.rentQ || '') + '" style="width:220px">' +
       '<button type="button" class="btn" data-action="rentals-csv"' + (p.rentals.length ? '' : ' disabled') + '>' + icon('file', 16, 2) + 'Download CSV</button></div></div>' +
-      '<div class="scroll"><table data-tf="rentals" data-tf-cols="Hall@hall,Item,Refund plan,Term,Status" data-tf-q="0"><thead><tr><th>Student</th><th>Hall and room</th><th>Item</th><th>Upgrades</th><th>Refund plan</th><th>Term</th><th>Order</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
+      '<div class="scroll"><table data-tf="rentals" data-tf-page="25" data-tf-cols="Hall@hall,Item,Refund plan,Term,Status" data-tf-q="0"><thead><tr><th>Student</th><th>Hall and room</th><th>Item</th><th>Upgrades</th><th>Refund plan</th><th>Term</th><th>Order</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
   }
 
   /* ---------------------------------------------------------------- */
@@ -5631,7 +5631,7 @@
     } else if (e.target.id === 'rent-q') {
       state.rentQ = e.target.value;
       var rr = $('#rent-rows');
-      if (rr && state.portal) rr.innerHTML = rentalRows(state.portal.rentals);
+      if (rr && state.portal) { rr.innerHTML = rentalRows(state.portal.rentals); tfState('rentals').page = 1; tfAll(); }
     } else if (e.target.id === 'pm-filter') {
       var fq = norm(e.target.value);
       document.querySelectorAll('#pm-schools [data-name]').forEach(function (l) { l.style.display = !fq || l.getAttribute('data-name').indexOf(fq) !== -1 ? '' : 'none'; });
@@ -6050,6 +6050,7 @@
   /* a search box and a dropdown for each column in data-tf-cols.      */
   /* "Role@role" reads the row's data-f-role instead of a column.      */
   /* data-tf-q="0" leaves the search out, where the page has its own.  */
+  /* data-tf-page="25" splits a longer list into pages.                */
   /* ---------------------------------------------------------------- */
 
   function tfState(id) { state.tf = state.tf || {}; return state.tf[id] = state.tf[id] || { q: '', sel: {} }; }
@@ -6101,12 +6102,14 @@
       s.classList.toggle('on', !!cur);
       if (!s.hidden) shownSel++;
     });
-    var q = st.q.toLowerCase().trim(), shown = 0, on = tfActive(st);
+    var q = st.q.toLowerCase().trim(), shown = 0, on = tfActive(st), hits = [];
     rows.forEach(function (r, i) {
       var ok = cols.every(function (c, ci) { return !st.sel[c.label] || vals[i][ci].indexOf(st.sel[c.label]) !== -1; }) && (!q || r.textContent.toLowerCase().indexOf(q) !== -1);
       if (r.hidden === ok) r.hidden = !ok;
-      if (ok) shown++;
+      if (ok) { shown++; hits.push(r); }
     });
+    tfPager(el, id, st, hits);
+    key = JSON.stringify(st);
     if (el.tagName === 'TABLE') Array.prototype.forEach.call(el.querySelectorAll('tr[data-total]'), function (r) { r.hidden = on; });
     var msg = !on ? '' : shown ? fmtNum(shown) + ' of ' + fmtNum(rows.length) : 'Nothing matches';
     var ns = bar.querySelector('.tf-n'); if (ns.textContent !== msg) ns.textContent = msg;
@@ -6115,20 +6118,62 @@
     if (on) el.setAttribute('data-tf-on', ''); else el.removeAttribute('data-tf-on');
     el._tf = { bar: bar, key: key, n: rows.length, a: rows[0], z: rows[rows.length - 1] };
   }
+  // Shows one page of the matching rows, with a page selector under the table.
+  function tfPager(el, id, st, hits) {
+    var size = Number(el.getAttribute('data-tf-page')) || 0;
+    if (!size) return;
+    var spot = el.closest('.scroll') || el, nav = spot.nextElementSibling;
+    if (!nav || !nav.classList.contains('tf-pages')) {
+      nav = document.createElement('nav');
+      nav.className = 'tf-pages';
+      nav.setAttribute('aria-label', 'Pages'); nav.setAttribute('data-pages-for', id);
+      spot.parentNode.insertBefore(nav, spot.nextSibling);
+    }
+    var pages = Math.ceil(hits.length / size) || 1, cur = Math.max(1, Math.min(pages, st.page || 1));
+    st.page = cur;
+    nav.hidden = pages < 2;
+    if (pages < 2) { nav.innerHTML = ''; return; }
+    var from = (cur - 1) * size;
+    hits.forEach(function (r, i) { r.hidden = i < from || i >= from + size; });
+    var btn = function (p, label, name, off) { return '<button type="button" class="pgbtn" data-page="' + p + '"' + (name ? ' aria-label="' + name + '"' : '') + (off ? ' disabled' : '') + (label === String(p) && p === cur ? ' aria-current="page"' : '') + '>' + label + '</button>'; };
+    var nums = '', last = 0;
+    for (var p = 1; p <= pages; p++) {
+      if (p !== 1 && p !== pages && Math.abs(p - cur) > 1) continue;
+      if (p - last === 2) nums += btn(p - 1, String(p - 1), 'Page ' + (p - 1));
+      else if (p - last > 2) nums += '<span class="muted" aria-hidden="true">...</span>';
+      nums += btn(p, String(p), 'Page ' + p);
+      last = p;
+    }
+    nav.innerHTML = '<span class="small muted" role="status">' + fmtNum(from + 1) + ' to ' + fmtNum(Math.min(from + size, hits.length)) + ' of ' + fmtNum(hits.length) + '</span>' +
+      '<span class="pgset">' + btn(cur - 1, 'Previous', '', cur === 1) + nums + btn(cur + 1, 'Next', '', cur === pages) + '</span>';
+  }
   function tfAll() { Array.prototype.forEach.call(document.querySelectorAll('[data-tf]'), function (el) { try { tfApply(el); } catch (e) { console.warn('Table filter failed', e); } }); }
 
   document.addEventListener('input', function (e) {
     if (!e.target.classList || !e.target.classList.contains('tf-q')) return;
-    tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')).q = e.target.value; tfAll();
+    tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')).q = e.target.value; tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')).page = 1; tfAll();
   });
   document.addEventListener('change', function (e) {
     if (e.target.id === 'msg-pick') { if (e.target.value) location.hash = msgHref(e.target.value, 'cm'); return; }
     if (!e.target.classList || !e.target.classList.contains('tf-sel')) return;
     var st = tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')), c = e.target.getAttribute('data-col');
     if (e.target.value) st.sel[c] = e.target.value; else delete st.sel[c];
+    st.page = 1;
     tfAll();
   });
   document.addEventListener('click', function (e) {
+    var pb = e.target.closest && e.target.closest('.pgbtn');
+    if (pb && !pb.disabled) {
+      var pn = pb.closest('.tf-pages'), pid = pn.getAttribute('data-pages-for'), word = pb.textContent;
+      tfState(pid).page = Number(pb.getAttribute('data-page'));
+      tfAll();
+      // Keep the keyboard where it was, and bring the top of the list back into view.
+      var again = Array.prototype.filter.call(pn.querySelectorAll('.pgbtn'), function (b) { return b.textContent === word && !b.disabled; })[0] || pn.querySelector('[aria-current]');
+      if (again) again.focus({ preventScroll: true });
+      var card = pn.closest('.card');
+      if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      return;
+    }
     var c = e.target.closest && e.target.closest('.tf-clear');
     if (!c) return;
     var bar = c.closest('[data-tf-for]');
