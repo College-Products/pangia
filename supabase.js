@@ -2025,7 +2025,10 @@
   }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushTrack(); });
   function loadActivity(days) { return rpc('app_activity', { p_days: days }); }
-  function seasonForecast(run) { return rpc('season_forecast', { p_run: run }); }
+  function seasonForecast(run) {
+    return Promise.all([rpc('season_forecast', { p_run: run }), rpc('pickup_rhythm', { p_run: run }).then(null, function () { return null; })])
+      .then(function (r) { r[0].times = r[1]; return r[0]; });
+  }
   function loadPersonActivity(id, days) { return rpc('person_activity', { p_profile: id, p_days: days }); }
 
   window.PangiaDB = {

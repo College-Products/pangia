@@ -800,3 +800,6 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
 .fc-p-n { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
 .fc-p-n b { font-size: 17px; font-variant-numeric: tabular-nums; }
 .kpi .value small { font-size: .5em; font-weight: 500; color: var(--muted); margin-left: 3px; }
+.fc-wait { background: var(--surface2); border-radius: 12px; padding: 16px 18px; font-size: 14px; line-height: 1.6; color: var(--muted); }
+.fc-wait b { color: var(--ink); font-weight: 600; }
+.fc-sub { margin: 0 0 14px; font-size: 14.5px; }

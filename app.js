@@ -4702,6 +4702,33 @@
       '</svg><div class="fc-legend small muted"><span><i class="l-done"></i>Picked up</span>' + (proj ? '<span><i class="l-proj"></i>At today\'s pace</span>' : '') + '<span><i class="l-target"></i>Target</span></div>';
   }
 
+
+  // Hour by hour, from pickup times. Shown once there are enough timed pickups to mean something.
+  function fcClock(min) { if (min == null) return ''; var h = Math.floor(min / 60), m = Math.round(min % 60); if (m === 60) { h++; m = 0; } return (h % 12 || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' am' : ' pm'); }
+  function fcRhythm(t) {
+    var head = '<section class="card" style="margin-top:16px"><div class="card-head"><h2>Pickup day, hour by hour</h2><span class="hint">Eastern time</span></div>';
+    if (!t || (t.count || 0) < 5) {
+      return head + '<div class="fc-wait"><b>Collecting pickup times' + (t && t.count ? ': ' + t.count + ' so far' : '') + '.</b> Every pickup marked Collected from today on gets a time: the exact minute when it\'s marked in Pangia, or within about 7 minutes when it\'s marked in the Sheet or the Collections app. ' +
+        'This section fills in after 5 timed pickups, with the busiest hours, when each person usually starts and finishes, and the time between pickups.</div></section>';
+    }
+    var hrs = {}, top = 1;
+    (t.hours || []).forEach(function (h) { hrs[h.h] = h.n; top = Math.max(top, h.n); });
+    var lo = 7, hi = 21;
+    (t.hours || []).forEach(function (h) { lo = Math.min(lo, h.h); hi = Math.max(hi, h.h); });
+    var busy = (t.hours || []).slice().sort(function (a, b) { return b.n - a.n; })[0];
+    var lab = function (h) { return (h % 12 || 12) + (h < 12 ? 'a' : 'p'); };
+    var bars = '';
+    for (var h = lo; h <= hi; h++) bars += '<div class="sbar" title="' + lab(h) + ': ' + (hrs[h] || 0) + '"><i style="height:' + Math.max(2, Math.round((hrs[h] || 0) / top * 110)) + 'px' + (busy && busy.h === h ? ';background:var(--good, #2E8B3E)' : '') + '"></i><span>' + (h % 2 ? '' : lab(h)) + '</span></div>';
+    var people = (t.people || []).filter(function (p) { return p.n >= 2; });
+    return head + '<p class="fc-sub">Most pickups happen around <b>' + (busy ? lab(busy.h) + 'm' : '') + '</b>. ' + fmtNum(t.count) + ' timed pickups since ' + esc(fmtYmd(t.since, { month: 'short', day: 'numeric' })) + (t.exact ? ', ' + fmtNum(t.exact) + ' to the minute' : '') + '.</p>' +
+      '<div class="sbars" style="grid-template-columns:repeat(' + (hi - lo + 1) + ', minmax(0, 1fr))">' + bars + '</div>' +
+      (people.length ? '<div class="scroll" style="margin-top:18px"><table><thead><tr><th>Person</th><th class="num">Timed pickups</th><th>Usually starts</th><th>Usually finishes</th><th class="num">Minutes between pickups</th><th class="num">Pickups an hour</th></tr></thead><tbody>' +
+        people.map(function (p) {
+          return '<tr><td><b>' + esc(p.name) + '</b><div class="small muted">' + p.days + (p.days === 1 ? ' day' : ' days') + '</div></td><td class="num">' + fmtNum(p.n) + '</td><td>' + fcClock(p.start) + '</td><td>' + fcClock(p.end) + '</td>' +
+            '<td class="num">' + (p.gap != null ? fcPace(p.gap) : '<span class="muted">Not yet</span>') + '</td><td class="num">' + (p.perHour != null ? fcPace(p.perHour) : '<span class="muted">Not yet</span>') + '</td></tr>';
+        }).join('') + '</tbody></table></div><p class="small muted" style="margin-top:8px">Minutes between pickups counts gaps under 90 minutes on the same day, so breaks don\'t skew it.</p>' : '') +
+      '</section>';
+  }
   function paintForecast() {
     var b = $('#season-body'), f = state.fc;
     if (!b || !f || parseRoute().name !== 'season' || state.seasonMode !== 'forecast') return;
@@ -4801,7 +4828,8 @@
         var tp = cm.people[0].done || 1;
         return '<li><span class="act-bar-name">' + esc(p.name) + '</span><span class="act-bar-track"><i style="width:' + Math.max(3, Math.round(p.done / tp * 100)) + '%"></i></span><span class="act-bar-n">' + fmtNum(p.done) + '<small>' + (p.avgDays != null ? fcPace(p.avgDays) + ' days each' : '') + '</small></span></li>';
       }).join('') + '</ol>' : '<div class="empty">Nothing finished yet.</div>') + '</div></div></section>' +
-      '<p class="small muted" style="margin-top:12px">Delivery day forecasts start once the Delivery Log is connected. The logs record the day, not the time, so averages are per day.</p>';
+      fcRhythm(f.times) +
+      '<p class="small muted" style="margin-top:12px">Delivery day forecasts start once the Delivery Log is connected.</p>';
     b.innerHTML = html;
   }
   var seasonTimer = null;
