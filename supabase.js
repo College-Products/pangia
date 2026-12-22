@@ -2030,16 +2030,21 @@
   }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushTrack(); });
   function loadActivity(days) { return rpc('app_activity', { p_days: days }); }
-  function seasonForecast(run) {
-    return Promise.all([rpc('season_forecast', { p_run: run }), rpc('pickup_rhythm', { p_run: run }).then(null, function () { return null; })])
-      .then(function (r) { r[0].times = r[1]; return r[0]; });
+  /** Every pickup and CM task, without student details. Super Admins only (checked in the database). */
+  function seasonRows(appNames) {
+    return Promise.all([rpc('season_rows', {}), loadSchools()]).then(function (r) {
+      var byId = {};
+      r[1].list.forEach(function (s) { byId[s.id] = s; });
+      Object.keys(r[0].schools).forEach(function (id) { if (byId[id]) r[0].schools[id].name = appName(byId[id], appNames || []); });
+      return r[0];
+    });
   }
   function loadPersonActivity(id, days) { return rpc('person_activity', { p_profile: id, p_days: days }); }
 
   window.PangiaDB = {
     track: track,
     loadActivity: loadActivity,
-    seasonForecast: seasonForecast,
+    seasonRows: seasonRows,
     loadPersonActivity: loadPersonActivity,
     loadLogRows: loadLogRows,
     programsFor: programsFor,
@@ -2060,7 +2065,7 @@
     onboardingList: onboardingList,
     saveOnboarding: saveOnboarding,
     loadActivity: loadActivity,
-    seasonForecast: seasonForecast,
+    seasonRows: seasonRows,
     loadTeam: loadTeam,
     loadSchoolLogs: loadSchoolLogs,
     sendSignInLink: sendSignInLink,

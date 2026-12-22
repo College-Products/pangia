@@ -769,15 +769,12 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
 /* Season board forecast */
 .fc-hero { display: flex; flex-direction: column; gap: 14px; }
 .fc-hero-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.fc-target-pick { display: inline-flex; align-items: center; gap: 10px; }
-.fc-target-pick input { height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border-strong, var(--border)); background: var(--surface); color: var(--ink); font: inherit; font-size: 13.5px; }
 .fc-head { margin: 4px 0 0; font-family: var(--display); font-size: clamp(19px, 1rem + .6vw, 25px); line-height: 1.4; letter-spacing: -0.015em; max-width: 62ch; text-wrap: pretty; }
 .fc-head b { font-weight: 650; }
 .fc-bad { color: #C2410C; font-weight: 600; }
 .fc-good { color: #2E8B3E; font-weight: 600; }
 [data-theme="dark"] .fc-bad { color: #FF8A5B; }
 [data-theme="dark"] .fc-good { color: #6BCB77; }
-.fc-states { display: flex; flex-wrap: wrap; gap: 6px; }
 .fc-chart { width: 100%; height: auto; display: block; margin-top: 6px; overflow: visible; }
 .fc-grid { stroke: var(--border); stroke-width: 1; }
 .fc-tick { font-size: 11px; fill: var(--muted); font-family: var(--font); }
@@ -803,3 +800,36 @@ button.kpi .go { font-size: 12px; color: var(--muted); }
 .fc-wait { background: var(--surface2); border-radius: 12px; padding: 16px 18px; font-size: 14px; line-height: 1.6; color: var(--muted); }
 .fc-wait b { color: var(--ink); font-weight: 600; }
 .fc-sub { margin: 0 0 14px; font-size: 14.5px; }
+
+/* Table filters */
+[data-tf] .rowlink[hidden], [data-tf] tr[hidden], .tf-bar[hidden], .tf-bar [hidden] { display: none; }
+.tf-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; }
+.card > .tf-bar { padding: 0 0 12px; }
+.tablecard > .tf-bar { border-bottom: 1px solid var(--border); }
+.tf-bar input, .tf-bar select { height: 34px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
+.tf-bar input { width: 180px; }
+.tf-bar select { max-width: 200px; cursor: pointer; }
+.tf-bar select.on { border-color: var(--accent); font-weight: 600; }
+.tf-bar input:focus, .tf-bar select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.grprep { visibility: hidden; }
+[data-tf-on] .grprep { visibility: visible; }
+
+/* Forecast filters and drill-down */
+.fc-bar { gap: 14px; }
+.fc-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: end; }
+.fc-fields .field select, .fc-fields .field input { width: 100%; }
+.fc-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
+.fc-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13.5px; color: var(--muted); }
+.fc-crumbs b { color: var(--ink); font-weight: 600; }
+.fc-crumbs button { border: 0; background: none; padding: 4px 2px; font: inherit; color: var(--accent); cursor: pointer; }
+.fc-crumbs button:hover { text-decoration: underline; }
+.fc-th { padding: 16px 20px 12px; }
+.fc-th + .tf-bar { padding-top: 0; }
+.fc-tall { max-height: 520px; overflow: auto; }
+.fc-tall thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.fc-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
+.fc-room { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 58px; padding: 10px 12px; border-radius: 10px; border: 1px solid #C2410C; background: color-mix(in srgb, #C2410C 9%, var(--surface)); color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.fc-room span { font-size: 12px; color: var(--muted); }
+.fc-room.part { border-color: #D9A21B; background: color-mix(in srgb, #D9A21B 11%, var(--surface)); }
+.fc-room.done { border-color: var(--border); background: var(--surface2); }
+.fc-room:hover, .fc-room:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); outline: none; }

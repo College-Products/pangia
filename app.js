@@ -887,7 +887,7 @@
     var u = d.user;
     var r = route.name;
     var nav = '';
-    var invLink = (can('inventory') ? navLink('#/inventory', 'layers', 'Inventory', r === 'inventory') : '') + (can('logs') || can('inventory') ? navLink('#/season', 'spark', 'Season board', r === 'season') : '');
+    var invLink = (can('inventory') ? navLink('#/inventory', 'layers', 'Inventory', r === 'inventory') : '') + (isSuperAdmin() ? navLink('#/season', 'spark', 'Season board', r === 'season') : '');
     var logNav = '<span class="nav-label">Logs</span>' +
       navLink('#/logs/cm', 'cm', 'CM Logs', route.type === 'cm', u.role === 'Campus Manager' && d.schools.reduce(function (a, s) { return a + (s.openTasks || 0); }, 0) ? '<span class="count">' + d.schools.reduce(function (a, s) { return a + (s.openTasks || 0); }, 0) + '</span>' : '') +
       navLink('#/logs/delivery', 'delivery', 'Delivery Logs', route.type === 'delivery') +
@@ -976,7 +976,7 @@
     if (parts[0] === 'users-roles' && useDb() && isManager()) return { name: 'team', query: query };
     if (parts[0] === 'activity' && useDb() && isSuperAdmin()) return { name: 'activity', query: query };
     if (parts[0] === 'messages' && canMessage()) return { name: 'messages', school: parts[1] ? decodeURIComponent(parts.slice(1).join('/')) : '', query: query };
-    if (parts[0] === 'season' && (can('logs') || can('inventory'))) return { name: 'season', query: query };
+    if (parts[0] === 'season' && isSuperAdmin()) return { name: 'season', query: query };
     return { name: 'home', query: query };
   }
 
@@ -1340,7 +1340,7 @@
     var maxDays = Math.max(1, Math.min(days, 30));
     var rows = people.map(function (p) {
       var mostly = [p.topPage ? actPage(p.topPage) : '', p.topAction ? actDo(p.topAction) : ''].filter(Boolean);
-      return '<tr class="clickrow" data-action="act-person" data-id="' + esc(p.id) + '" tabindex="0">' +
+      return '<tr class="clickrow" data-action="act-person" data-f-role="' + esc(actRole(p.role)) + '" data-id="' + esc(p.id) + '" tabindex="0">' +
         '<td><div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(p.name)) + '</span><div><b>' + esc(p.name) + '</b><div class="small muted">' + esc(actRole(p.role)) + (p.schools ? ' · ' + esc(p.schools.length > 40 ? p.schools.slice(0, 40) + '...' : p.schools) : '') + '</div></div></div></td>' +
         '<td class="small" style="white-space:nowrap">' + esc(relTime(p.last)) + '</td>' +
         (days > 1 ? '<td style="white-space:nowrap"><span class="act-days" title="Active ' + p.days + ' of ' + maxDays + ' days"><i style="width:' + Math.round(Math.min(1, p.days / maxDays) * 100) + '%"></i></span><span class="small muted"> ' + p.days + (p.days === 1 ? ' day' : ' days') + '</span></td>' : '') +
@@ -1348,7 +1348,7 @@
         '<td class="small">' + (mostly.length ? esc(mostly.join(', ')) : '<span class="muted">Just looking</span>') + '</td></tr>';
     }).join('');
     html += '<section class="tablecard" aria-labelledby="act-who-h" style="margin-top:20px"><div class="card-head" style="padding:18px 20px 0"><h2 id="act-who-h">Who\'s using Pangia</h2><span class="hint">Click anyone to see what they did</span></div>' +
-      '<div class="scroll"><table><thead><tr><th>Person</th><th>Last seen</th>' + (days > 1 ? '<th>Active days</th>' : '') + '<th class="num">Pages</th><th class="num">Actions</th><th>Mostly</th></tr></thead><tbody>' +
+      '<div class="scroll"><table data-tf="activity" data-tf-cols="Role@role"><thead><tr><th>Person</th><th>Last seen</th>' + (days > 1 ? '<th>Active days</th>' : '') + '<th class="num">Pages</th><th class="num">Actions</th><th>Mostly</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="6"><div class="empty">No one has used Pangia ' + esc(period) + ' yet. Activity is recorded from Dec 21, 2026.</div></td></tr>') + '</tbody></table></div></section>';
 
     html += '<div class="grid-2" style="margin-top:16px">' + actDaily(a.daily || [], days) +
@@ -1575,7 +1575,7 @@
       '<div class="field" style="width:280px;max-width:100%"><label for="school-search" class="sr-only">Filter schools</label>' +
       '<input id="school-search" type="search" placeholder="Filter by school or product" value="' + esc(state.search) + '" autocomplete="off"></div></header>' +
       '<div class="row" role="group" aria-label="Quick filters">' + pills + '</div>' +
-      '<section class="tablecard" aria-label="School directory"><div class="scroll"><table>' +
+      '<section class="tablecard" aria-label="School directory"><div class="scroll"><table data-tf="schools" data-tf-cols="Products,Contract" data-tf-q="0">' +
       '<thead><tr><th scope="col">School</th><th scope="col">Products</th><th scope="col">Stock coverage</th><th scope="col">Contract</th><th scope="col">Open CM tasks</th><th scope="col">Logs</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>' +
       '<tbody id="school-rows">' + schoolRows() + '</tbody></table></div>' +
       '<div class="tfoot"><span>Health score = contract (40) + stock coverage (40) + open CM tasks (20)</span><span>Refreshed ' + esc(relTime(d.builtAt)) + '</span></div></section>';
@@ -2209,10 +2209,10 @@
     if (p.invoices.length || (c && /lease/i.test(c.type || ''))) {
       var today = todayYmd();
       invoices = '<section class="card span-all" aria-labelledby="pt-inv"><div class="card-head"><h2 id="pt-inv">Invoices</h2><span class="hint">Sent by College Products</span></div>' +
-        (p.invoices.length ? '<div class="scroll"><table><thead><tr><th>Invoice</th><th>Date</th><th>For</th><th style="text-align:right">Total</th><th>Status</th></tr></thead><tbody>' +
+        (p.invoices.length ? '<div class="scroll"><table data-tf="pt-inv" data-tf-cols="Status@status"><thead><tr><th>Invoice</th><th>Date</th><th>For</th><th style="text-align:right">Total</th><th>Status</th></tr></thead><tbody>' +
           p.invoices.map(function (i) {
             var st = i.status === 'Paid' ? '<span class="badge b-good">Paid</span>' : i.due && i.due < today ? '<span class="badge b-bad">Overdue</span>' : '<span class="badge b-warn">Due ' + esc(i.due ? fmtYmd(i.due) : '') + '</span>';
-            return '<tr><td><b>' + esc(i.number || '') + '</b>' + (i.po ? '<div class="small muted">PO ' + esc(i.po) + '</div>' : '') + '</td><td class="small">' + esc(i.date ? fmtYmd(i.date) : '') + '</td><td class="small">' + esc(i.period || '') + '</td>' +
+            return '<tr data-f-status="' + (i.status === 'Paid' ? 'Paid' : i.due && i.due < today ? 'Overdue' : 'Due') + '"><td><b>' + esc(i.number || '') + '</b>' + (i.po ? '<div class="small muted">PO ' + esc(i.po) + '</div>' : '') + '</td><td class="small">' + esc(i.date ? fmtYmd(i.date) : '') + '</td><td class="small">' + esc(i.period || '') + '</td>' +
               '<td style="text-align:right">' + usd(i.total) + '</td><td>' + st + '</td></tr>';
           }).join('') + '</tbody></table></div>' : '<div class="empty">No invoices yet.</div>') + '</section>';
     }
@@ -2340,7 +2340,7 @@
       '<span class="small muted">' + fmtNum(p.rentals.length) + ' orders this season, newest first</span></div>' +
       '<div class="row" style="gap:8px"><input type="search" id="rent-q" placeholder="Search order or product" aria-label="Search rentals" value="' + esc(state.rentQ || '') + '" style="width:220px">' +
       '<button type="button" class="btn" data-action="rentals-csv"' + (p.rentals.length ? '' : ' disabled') + '>' + icon('file', 16, 2) + 'Download CSV</button></div></div>' +
-      '<div class="scroll"><table><thead><tr><th>Order</th><th>Placed</th><th>Items</th><th>Term</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
+      '<div class="scroll"><table data-tf="rentals" data-tf-cols="Term,Status" data-tf-q="0"><thead><tr><th>Order</th><th>Placed</th><th>Items</th><th>Term</th><th>Status</th></tr></thead><tbody id="rent-rows">' + rentalRows(p.rentals) + '</tbody></table></div></section>';
   }
 
   /* ---------------------------------------------------------------- */
@@ -2434,7 +2434,7 @@
       var e = x.edit;
       var note = !e ? '' : e.status === 'pending' ? '<div><span class="badge sm b-info">Saving to Sheet</span></div>'
         : e.status !== 'applied' ? '<div class="small" style="color:var(--bad)">Not saved: ' + esc(e.message || 'the Sheet could not be updated.') + '</div>' : '';
-      return '<tr>' + t.cols.map(function (c, ci) { return '<td>' + c[1](x.row) + (c[0] === 'Status' ? note : '') + '</td>'; }).join('') +
+      return '<tr data-f-hall="' + esc(x.row.hall || '') + '" data-f-by="' + esc(x.row.completedBy || x.row.collectedBy || '') + '">' + t.cols.map(function (c, ci) { return '<td>' + c[1](x.row) + (c[0] === 'Status' ? note : '') + '</td>'; }).join('') +
         (t.editable ? '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-log" data-log="' + id + '" data-i="' + x.i + '" aria-label="Edit this row" title="Edit">' + icon('pencil', 15, 2) + '</button></td>' : '') + '</tr>';
     }).join('') +
       (rows.length > 500 ? '<tr><td colspan="' + cols + '"><div class="small muted">Showing the first 500 of ' + fmtNum(rows.length) + '. Search to narrow it down.</div></td></tr>' : '');
@@ -2456,7 +2456,7 @@
       '<div class="row" style="gap:8px"><input type="search" class="log-q" data-log="' + id + '" placeholder="Search" aria-label="Search ' + esc(title) + '" value="' + esc(t.q) + '" style="width:200px">' +
       '<label class="checkline"><input type="checkbox" class="log-open" data-log="' + id + '"' + (t.openOnly ? ' checked' : '') + '> Open only</label>' +
       (url ? '<a class="btn sm" href="' + esc(url) + '" target="_blank" rel="noopener">Open Sheet' + icon('ext', 14, 2) + '</a>' : '') + '</div></div>' +
-      '<div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c[0]) + '</th>'; }).join('') +
+      '<div class="scroll" style="max-height:520px;overflow:auto"><table data-tf="' + id + '-' + esc(norm(currentSchoolName() || '')) + '" data-tf-q="0" data-tf-cols="Hall@hall,Priority,Product,Run,Status' + (rows.some(function (r) { return r.completedBy || r.collectedBy; }) ? ',Done by@by' : '') + '"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c[0]) + '</th>'; }).join('') +
       (t.editable ? '<th><span class="sr-only">Edit</span></th>' : '') + '</tr></thead>' +
       '<tbody id="' + id + '-rows">' + logRowsHtml(id) + '</tbody></table></div></section>';
   }
@@ -2658,9 +2658,9 @@
     var opts = schools.map(function (s) { return '<option value="' + esc(s.name) + '"></option>'; }).join('');
     if (!isManager()) {
       return '<header class="pagehead"><div class="titles"><h1 class="h1">Contracts</h1><p class="sub">Contract status for every school, renewals first. Open a school to see its signed PDFs.</p></div></header>' +
-        '<section class="card" style="gap:0">' + sorted.map(function (s) {
-          return '<a class="rowlink" href="' + schoolHref(s.name) + '"><span class="t"><b>' + esc(s.name) + '</b><span>' + esc(contractNote(s.contract) || 'No contract on file') + '</span></span>' + contractBadge(s.contract) + '</a>';
-        }).join('') + '</section>';
+        '<section class="card" style="gap:0"><div data-tf="contracts" data-tf-cols="Status@status">' + sorted.map(function (s) {
+          return '<a class="rowlink" data-f-status="' + esc(s.contract ? s.contract.status : 'No contract') + '" href="' + schoolHref(s.name) + '"><span class="t"><b>' + esc(s.name) + '</b><span>' + esc(contractNote(s.contract) || 'No contract on file') + '</span></span>' + contractBadge(s.contract) + '</a>';
+        }).join('') + '</div></section>';
     }
     return '<header class="pagehead"><div class="titles"><h1 class="h1">Contracts</h1><p class="sub">Status comes from the dates, so it stays current on its own. Renewal reminders are emailed 60 and 30 days out.</p></div></header>' +
       '<div class="grid-2">' +
@@ -2672,10 +2672,10 @@
       '<div class="field"><label for="c-end">End date</label><input id="c-end" name="end" type="date" required></div>' +
       '<div class="field full"><label for="c-pdf">Signed contract PDF link <span class="muted" style="font-weight:400">(optional)</span></label><input id="c-pdf" name="pdf" type="url" placeholder="Paste a Google Drive sharing link"></div>' +
       '</div><div class="formfoot" style="border:0;padding:0"><span class="small muted">Past contracts are kept as history.</span><button type="submit" class="btn primary">' + icon('plus', 16, 2) + 'Save contract</button></div></form></section>' +
-      '<section class="card" style="gap:0"><div class="card-head" style="margin-bottom:8px"><h2>All schools</h2><span class="hint">Renewals first</span></div>' +
+      '<section class="card" style="gap:0"><div class="card-head" style="margin-bottom:8px"><h2>All schools</h2><span class="hint">Renewals first</span></div><div data-tf="contracts" data-tf-cols="Status@status">' +
       sorted.map(function (s) {
-        return '<a class="rowlink" href="' + schoolHref(s.name) + '"><span class="t"><b>' + esc(s.name) + '</b><span>' + esc(contractNote(s.contract) || 'No contract on file') + '</span></span>' + contractBadge(s.contract) + '</a>';
-      }).join('') + '</section></div>';
+        return '<a class="rowlink" data-f-status="' + esc(s.contract ? s.contract.status : 'No contract') + '" href="' + schoolHref(s.name) + '"><span class="t"><b>' + esc(s.name) + '</b><span>' + esc(contractNote(s.contract) || 'No contract on file') + '</span></span>' + contractBadge(s.contract) + '</a>';
+      }).join('') + '</div></section></div>';
   }
 
   /* ---------------------------------------------------------------- */
@@ -2795,6 +2795,7 @@
     return (state.data.contacts || []).filter(function (ct) {
       if (!contactMatches(ct, state.contactFilter)) return false;
       if (sch && ct.school !== sch) return false;
+      if (state.contactRole && ct.role !== state.contactRole) return false;
       if (q && (ct.name + ' ' + ct.title + ' ' + ct.email + ' ' + ct.phone + ' ' + ct.school + ' ' + ct.role).toLowerCase().indexOf(q) === -1) return false;
       return true;
     });
@@ -2865,6 +2866,7 @@
       }).join('') + '</section>' +
       '<div class="row" style="justify-content:space-between;align-items:flex-end"><div class="row" role="group" aria-label="Contact filters">' + pills + '</div>' +
       '<div class="row" style="gap:10px"><div class="field" style="width:240px;max-width:100%"><label for="contact-school" class="sr-only">School</label><select id="contact-school"><option value="">All schools</option>' + opts + '</select></div>' +
+      '<div class="field" style="width:150px;max-width:100%"><label for="contact-role" class="sr-only">Role</label><select id="contact-role"><option value="">All roles</option>' + Object.keys(all.reduce(function (o, c) { if (c.role) o[c.role] = 1; return o; }, {})).sort().map(function (n) { return '<option value="' + esc(n) + '"' + (n === state.contactRole ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></div>' +
       '<div class="field" style="width:240px;max-width:100%"><label for="contact-search" class="sr-only">Search contacts</label><input id="contact-search" type="search" placeholder="Search name, email, title" value="' + esc(state.contactSearch) + '" autocomplete="off"></div></div></div>' +
       '<div id="contact-results">' + contactResults() + '</div>';
   }
@@ -3513,14 +3515,14 @@
     var rows = list.map(function (p) {
       var scope = p.schools.length ? (p.schools.length > 2 ? esc(p.schools.slice(0, 2).join(', ')) + ' <span class="muted">+' + (p.schools.length - 2) + ' more</span>' : esc(p.schools.join(', ')))
         : '<span class="muted">' + (p.role === 'Campus Manager' || p.role === 'School Admin' ? 'None picked' : 'All schools') + '</span>';
-      return '<tr' + (p.status === 'Inactive' ? ' class="inactive"' : '') + '><td><b>' + esc(p.name || p.email) + '</b>' + (p.me ? ' <span class="chip">You</span>' : '') +
+      return '<tr' + (p.status === 'Inactive' ? ' class="inactive"' : '') + ' data-f-school="' + esc(p.schools.join('|')) + '"><td><b>' + esc(p.name || p.email) + '</b>' + (p.me ? ' <span class="chip">You</span>' : '') +
         (p.name ? '<div class="small muted">' + esc(p.email) + '</div>' : '') + '</td>' +
         '<td>' + esc(p.role) + (p.alsoCm && p.role === 'School Admin' ? '<div class="small muted">Also Campus Manager</div>' : '') + (p.superAdmin ? '<div class="small muted">Super Admin</div>' : '') + '</td><td class="small">' + scope + '</td>' +
         '<td class="small">' + (p.signedIn ? 'Yes' : '<span class="muted">Not yet</span>') + '</td>' +
         '<td><span class="badge sm ' + (p.status === 'Active' ? 'b-good' : 'b-mute') + '">' + esc(p.status) + '</span></td>' +
         '<td style="text-align:right"><button type="button" class="copybtn" data-action="edit-person" data-id="' + esc(p.id) + '" title="Edit" aria-label="Edit ' + esc(p.name || p.email) + '">' + icon('pencil', 15, 2) + '</button></td></tr>';
     }).join('');
-    b.innerHTML = '<section class="tablecard" aria-label="Team"><div class="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Schools</th><th>Signed in</th><th>Status</th><th></th></tr></thead><tbody>' +
+    b.innerHTML = '<section class="tablecard" aria-label="Team"><div class="scroll"><table data-tf="team" data-tf-cols="Role,School@school,Signed in,Status"><thead><tr><th>Person</th><th>Role</th><th>Schools</th><th>Signed in</th><th>Status</th><th></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="6"><div class="empty">No one is on the team yet.</div></td></tr>') + '</tbody></table></div></section>' +
       '<p class="small muted" style="margin-top:12px">People sign in with the Google account for the email listed here. Until the live site moves to the new system, also add new people to the Users &amp; Roles sheet.</p>';
   }
@@ -3657,7 +3659,7 @@
       }).join('') + '</div><div class="row" style="gap:8px">' +
       '<button type="button" class="btn" data-action="export-qb"' + (readyCount ? '' : ' disabled title="Mark invoices Ready first"') + '>' + icon('file', 16, 2) + 'Export Ready for QuickBooks' + (readyCount ? ' (' + readyCount + ')' : '') + '</button>' +
       '<button type="button" class="btn primary" data-action="new-invoice">' + icon('plus', 16, 2) + 'New invoice</button></div></div>' +
-      '<section class="tablecard" aria-label="Invoices"><div class="scroll"><table><thead><tr><th>Invoice</th><th>School</th><th>Type</th><th>PO</th><th>Date</th><th>Due</th><th style="text-align:right">Total</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<section class="tablecard" aria-label="Invoices"><div class="scroll"><table data-tf="invoices" data-tf-cols="School,Type"><thead><tr><th>Invoice</th><th>School</th><th>Type</th><th>PO</th><th>Date</th><th>Due</th><th style="text-align:right">Total</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="tfoot"><span>Pangia numbers invoices PG-0001 and up. Turn on custom transaction numbers in QuickBooks to keep them, or record the QuickBooks number on each invoice.</span></div></section>';
   }
 
@@ -3675,7 +3677,7 @@
         '<td>' + (t ? (nextBill(t) ? esc(fmtYmd(nextBill(t))) : '<span class="small muted">Nothing due in 30 days</span>') : '') + '</td>' +
         '<td style="text-align:right"><button type="button" class="btn sm' + (t ? '' : ' primary') + '" data-action="edit-terms" data-key="' + esc(l.key) + '">' + (t ? 'Edit billing' : 'Set up billing') + '</button></td></tr>';
     }).join('');
-    return '<section class="tablecard" aria-label="Lease billing"><div class="scroll"><table><thead><tr><th>Lease</th><th>Contract</th><th>Billing</th><th>Terms</th><th>PO</th><th>Next bill</th><th><span class="sr-only">Edit</span></th></tr></thead><tbody>' +
+    return '<section class="tablecard" aria-label="Lease billing"><div class="scroll"><table data-tf="leases" data-tf-cols="Contract,Terms"><thead><tr><th>Lease</th><th>Contract</th><th>Billing</th><th>Terms</th><th>PO</th><th>Next bill</th><th><span class="sr-only">Edit</span></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="7"><div class="empty">No lease contracts on file. Add them on the Contracts page with the type set to Lease.</div></td></tr>') + '</tbody></table></div>' +
       '<div class="tfoot"><span>Once billing is set up, Pangia lists each lease invoice 30 days before its bill date under Invoices.</span></div></section>';
   }
@@ -3713,7 +3715,7 @@
     var all = exemptionRows();
     var pill = function (k, label) { var n = k === 'all' ? all.length : k === 'attention' ? all.filter(function (r) { return r.flag; }).length : all.filter(function (r) { return r.status === k; }).length; return '<button type="button" class="pill sm" data-exfilter="' + k + '" aria-pressed="' + (fl === k) + '">' + label + ' · ' + n + '</button>'; };
     return '<div class="row" style="gap:6px">' + pill('all', 'All schools') + pill('attention', 'Needs attention') + pill('Exempt', 'Exempt') + pill('Requested', 'Requested') + pill('Not exempt', 'Not exempt') + pill('Missing', 'Missing') + '</div>' +
-      '<section class="tablecard" aria-label="Tax exemptions"><div class="scroll"><table><thead><tr><th>School</th><th>Status</th><th>State</th><th>Expires</th><th>Certificate</th><th><span class="sr-only">Edit</span></th></tr></thead><tbody>' +
+      '<section class="tablecard" aria-label="Tax exemptions"><div class="scroll"><table data-tf="exemptions" data-tf-cols="State"><thead><tr><th>School</th><th>Status</th><th>State</th><th>Expires</th><th>Certificate</th><th><span class="sr-only">Edit</span></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="6"><div class="empty">No schools match.</div></td></tr>') + '</tbody></table></div>' +
       '<div class="tfoot"><span>Schools marked Exempt are billed without sales tax. Certificates expiring within 60 days are flagged.</span></div></section>';
   }
@@ -3949,7 +3951,7 @@
     var cell = function (v) { return '<td style="text-align:right;white-space:nowrap">' + usd(v) + '</td>'; };
     var tr = function (s, isTotal) {
       var nm = isTotal ? 'All states' : s.state === '??' ? 'School not matched' : (names[s.state] || s.state);
-      return '<tr' + (isTotal ? ' class="totrow"' : '') + '><td>' + (isTotal ? '<b>' + nm + '</b>' : esc(nm) + (registered[s.state] ? ' <span class="badge sm b-info">Registered</span>' : '') + (s.noTax ? ' <span class="badge sm b-warn" title="' + fmtNum(s.noTax) + ' orders, ' + usd(s.noTaxGross) + ' in sales, at a taxed school but with no tax on file. Most were imported from the old website.">' + fmtNum(s.noTax) + ' without tax on file</span>' : '')) + '</td>' +
+      return '<tr' + (isTotal ? ' class="totrow" data-total' : '') + '><td>' + (isTotal ? '<b>' + nm + '</b>' : esc(nm) + (registered[s.state] ? ' <span class="badge sm b-info">Registered</span>' : '') + (s.noTax ? ' <span class="badge sm b-warn" title="' + fmtNum(s.noTax) + ' orders, ' + usd(s.noTaxGross) + ' in sales, at a taxed school but with no tax on file. Most were imported from the old website.">' + fmtNum(s.noTax) + ' without tax on file</span>' : '')) + '</td>' +
         '<td style="text-align:right">' + fmtNum(s.orders) + '</td>' + cell(s.gross) + cell(s.taxable) + cell(s.exempt) + cell(s.tax) + cell(s.refunds) + cell(s.refundTax) +
         '<td style="text-align:right;white-space:nowrap"><b>' + usd((s.tax || 0) - (s.refundTax || 0) + (s.b2bTax || 0)) + '</b></td>' + cell(s.b2bTaxable) + cell(s.b2bExempt) + '</tr>';
     };
@@ -3959,7 +3961,7 @@
       '<button type="button" class="btn sm" data-action="sync-sales">' + icon('refresh', 14, 2) + 'Sync WooCommerce</button>' +
       '<button type="button" class="btn sm" data-action="export-tax"' + (per ? '' : ' disabled') + '>' + icon('file', 14, 2) + 'Export CSV</button></div></div>' +
       '<section class="card" style="gap:12px"><div class="card-head"><h2>Filing calendar</h2><button type="button" class="btn sm" data-action="tax-states">' + icon('pencil', 14, 2) + 'Manage states</button></div><div class="filings">' + cal + '</div></section>' +
-      '<section class="tablecard" aria-label="Sales tax by state"><div class="scroll"><table class="taxtable"><thead><tr><th>State</th><th style="text-align:right">Web orders</th><th style="text-align:right">Gross sales</th><th style="text-align:right">Taxable</th><th style="text-align:right">Non-taxable</th><th style="text-align:right">Tax collected</th><th style="text-align:right">Refunds</th><th style="text-align:right">Tax refunded</th><th style="text-align:right">Net tax due</th><th style="text-align:right">B2B taxable</th><th style="text-align:right">B2B exempt</th></tr></thead><tbody>' +
+      '<section class="tablecard" aria-label="Sales tax by state"><div class="scroll"><table data-tf="tax" class="taxtable"><thead><tr><th>State</th><th style="text-align:right">Web orders</th><th style="text-align:right">Gross sales</th><th style="text-align:right">Taxable</th><th style="text-align:right">Non-taxable</th><th style="text-align:right">Tax collected</th><th style="text-align:right">Refunds</th><th style="text-align:right">Tax refunded</th><th style="text-align:right">Net tax due</th><th style="text-align:right">B2B taxable</th><th style="text-align:right">B2B exempt</th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (s) { return tr(s, false); }).join('') + tr(tot, true) : '<tr><td colspan="11"><div class="empty">' + (t.ordersOnFile ? 'No sales in this period.' : 'No sales yet. Click Sync WooCommerce to pull orders in.') + '</div></td></tr>') + '</tbody></table></div>' +
       '<div class="tfoot"><span>Web orders are placed in the state of the school on the order (from the School Tax tab), plus B2B invoices by school state. Tax is the Tax fee charged on each order. Processing fees count as non-taxable. Net tax due includes B2B tax. Check the totals before filing.</span></div></section>';
   }
@@ -4037,19 +4039,19 @@
       var h = function (v) { return Math.round(v / max * 150); };
       return '<div class="ybar" title="' + esc(periodName(key)) + ': ' + usd(m.total) + '"><div class="stackbar"><i style="height:' + h(m.purchase) + 'px;background:#E08A1E"></i><i style="height:' + h(m.lease) + 'px;background:#5FA02E"></i><i style="height:' + h(m.b2c) + 'px;background:#1F6FB5"></i></div><span>' + esc(fmtDate(key + '-15T12:00:00', { month: 'short' })) + '</span></div>';
     }).join('');
-    var table = function (rows, label, limit) {
-      return '<section class="tablecard"><div class="scroll"><table><thead><tr><th>' + label + '</th>' + (label === 'Product' ? '<th style="text-align:right">Qty</th>' : '') + '<th style="text-align:right">Web (B2C)</th><th style="text-align:right">Lease payments</th><th style="text-align:right">B2B sales and services</th><th style="text-align:right">Total</th></tr></thead><tbody>' +
-        (rows.length ? rows.slice(0, limit).map(function (x) { return '<tr><td>' + (label === 'School' ? '<a class="plain" href="' + schoolHref(x.key) + '">' + esc(x.key) + '</a>' : esc(x.key)) + '</td>' + (label === 'Product' ? '<td style="text-align:right">' + fmtNum(x.qty) + '</td>' : '') +
+    var table = function (rows, label) {
+      return '<section class="tablecard"><div class="scroll fc-tall"><table data-tf="ye-' + label.toLowerCase() + '"><thead><tr><th>' + label + '</th>' + (label === 'Product' ? '<th style="text-align:right">Qty</th>' : '') + '<th style="text-align:right">Web (B2C)</th><th style="text-align:right">Lease payments</th><th style="text-align:right">B2B sales and services</th><th style="text-align:right">Total</th></tr></thead><tbody>' +
+        (rows.length ? rows.map(function (x) { return '<tr><td>' + (label === 'School' ? '<a class="plain" href="' + schoolHref(x.key) + '">' + esc(x.key) + '</a>' : esc(x.key)) + '</td>' + (label === 'Product' ? '<td style="text-align:right">' + fmtNum(x.qty) + '</td>' : '') +
           '<td style="text-align:right">' + usd(x.b2c) + '</td><td style="text-align:right">' + usd(x.lease) + '</td><td style="text-align:right">' + usd(x.purchase) + '</td><td style="text-align:right"><b>' + usd(x.total) + '</b></td></tr>'; }).join('') : '<tr><td colspan="6"><div class="empty">No sales for this year yet.</div></td></tr>') +
-        '</tbody></table></div>' + (rows.length > limit ? '<div class="tfoot"><span>Showing the top ' + limit + ' of ' + rows.length + '. The CSV has all of them.</span></div>' : '') + '</section>';
+        '</tbody></table></div>' + '</section>';
     };
     return '<div class="row" style="justify-content:space-between"><div class="field" style="width:160px"><label for="ye-year" class="sr-only">Year</label><select id="ye-year">' + years + '</select></div>' +
       '<div class="row" style="gap:8px"><span class="small muted">' + (r.syncedAt ? 'Web orders synced ' + esc(relTime(r.syncedAt)) : 'Web orders not synced yet') + '</span>' +
       '<button type="button" class="btn sm" data-action="export-ye">' + icon('file', 14, 2) + 'Export CSV</button></div></div>' +
       '<section class="kpis">' + k('Total revenue', usd0(total), r.year) + k('Web rentals and sales', usd0(t.b2c), 'WooCommerce, before tax') + k('Lease payments', usd0(t.lease), 'Invoices sent or paid') + k('B2B sales and services', usd0(t.purchase), 'Invoices sent or paid') + k('Sales tax collected', usd0(t.tax), 'Refunds ' + usd(t.refunds)) + '</section>' +
       '<section class="card"><div class="card-head"><h2>By month</h2><div class="maplegend" style="position:static;box-shadow:none;border:0;padding:0"><span><i style="background:#1F6FB5"></i>Web</span><span><i style="background:#5FA02E"></i>Lease</span><span><i style="background:#E08A1E"></i>B2B sales</span></div></div><div class="ybars">' + bars + '</div></section>' +
-      '<div class="card-head"><h2>By product</h2></div>' + table(r.products, 'Product', 50) +
-      '<div class="card-head"><h2>By school</h2></div>' + table(r.schools, 'School', 25);
+      '<div class="card-head"><h2>By product</h2></div>' + table(r.products, 'Product') +
+      '<div class="card-head"><h2>By school</h2></div>' + table(r.schools, 'School');
   }
 
   function exportYearEndCsv() {
@@ -4164,11 +4166,11 @@
     }).join('');
     return '<div class="row" style="justify-content:space-between;margin-top:16px"><div class="row" style="gap:6px">' + pills + '</div>' +
       '<div class="field" style="width:280px"><label for="inv-q" class="sr-only">Search locations</label><input id="inv-q" type="search" placeholder="Search locations" value="' + esc(state.invQ || '') + '" autocomplete="off"></div></div>' +
-      '<section class="tablecard" aria-label="Stock by location"><div class="scroll"><table><thead><tr><th>Location</th><th>Kind</th><th>Products</th><th style="text-align:right">Units</th><th>Last movement</th></tr></thead><tbody id="inv-rows">' +
+      '<section class="tablecard" aria-label="Stock by location"><div class="scroll"><table data-tf="stock" data-tf-cols="Product@product" data-tf-q="0"><thead><tr><th>Location</th><th>Kind</th><th>Products</th><th style="text-align:right">Units</th><th>Last movement</th></tr></thead><tbody id="inv-rows">' +
       (list.length ? list.map(function (l) {
         var items = Object.keys(l.items).sort(function (a, b) { return l.items[b] - l.items[a]; });
         var name = l.school && l.kind !== 'warehouse' ? '<a class="plain" href="' + schoolHref(l.school) + '"><b>' + esc(l.label) + '</b></a>' : '<b>' + esc(l.label) + '</b>';
-        return '<tr><td>' + name + (l.type ? '<div class="small muted">' + esc(l.type) + '</div>' : '') + '</td><td><span class="badge sm ' + (l.kind === 'warehouse' ? 'b-info' : l.kind === 'sold' ? 'b-warn' : locGroup(l) === 'rental' ? 'b-good' : 'b-mute') + '">' + kindLabel[locGroup(l)] + '</span></td>' +
+        return '<tr data-f-product="' + esc(items.map(productName).join('|')) + '"><td>' + name + (l.type ? '<div class="small muted">' + esc(l.type) + '</div>' : '') + '</td><td><span class="badge sm ' + (l.kind === 'warehouse' ? 'b-info' : l.kind === 'sold' ? 'b-warn' : locGroup(l) === 'rental' ? 'b-good' : 'b-mute') + '">' + kindLabel[locGroup(l)] + '</span></td>' +
           '<td>' + (items.length ? '<div class="row" style="gap:6px">' + items.map(function (p) { return '<span class="chip' + (l.items[p] < 0 ? ' neg' : '') + '">' + fmtNum(l.items[p]) + ' ' + esc(productName(p)) + '</span>'; }).join('') + '</div>' : '<span class="muted small">' + (l.kind === 'warehouse' ? 'No count yet' : 'None') + '</span>') + '</td>' +
           '<td style="text-align:right"><b>' + fmtNum(l.total) + '</b></td>' +
           '<td class="small">' + (l.last ? esc(l.last.type) + ', ' + fmtNum(l.last.qty) + '<div class="muted">' + esc(fmtYmd(l.last.date)) + '</div>' : '<span class="muted">Nothing logged</span>') + '</td></tr>';
@@ -4187,7 +4189,7 @@
       '<div class="field" style="width:180px"><label for="inv-type" class="sr-only">Type</label><select id="inv-type">' + ['All'].concat(v.options.types).map(function (x) { return '<option' + (x === t ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
       '<div class="field" style="width:280px"><label for="inv-logq" class="sr-only">Search the log</label><input id="inv-logq" type="search" placeholder="Search places, products, references" value="' + esc(state.invLogQ || '') + '" autocomplete="off"></div></div>' +
       '<button type="button" class="btn sm" data-action="export-ship">' + icon('file', 14, 2) + 'Export CSV</button></div>' +
-      '<section class="tablecard" aria-label="Shipments log"><div class="scroll"><table><thead><tr><th>Date</th><th>Type</th><th>Product</th><th style="text-align:right">Qty</th><th>From</th><th>To</th><th>Reference</th><th>By</th></tr></thead><tbody>' +
+      '<section class="tablecard" aria-label="Shipments log"><div class="scroll"><table data-tf="shipments" data-tf-cols="Product,From,To,By" data-tf-q="0"><thead><tr><th>Date</th><th>Type</th><th>Product</th><th style="text-align:right">Qty</th><th>From</th><th>To</th><th>Reference</th><th>By</th></tr></thead><tbody>' +
       (list.length ? list.map(function (s) {
         var auto = s.source === 'WooCommerce';
         return '<tr' + (v.canEdit && !auto ? ' class="clickrow" data-action="edit-shipment" data-id="' + esc(s.id) + '" tabindex="0"' : '') + '><td style="white-space:nowrap">' + esc(fmtYmd(s.date)) + '</td>' +
@@ -4211,7 +4213,7 @@
     var rows = '';
     schools.forEach(function (s) {
       s.prods.forEach(function (p, i) {
-        rows += '<tr' + (i === 0 ? ' class="grpstart"' : '') + '><td>' + (i === 0 ? '<a class="plain" href="' + schoolHref(s.school) + '"><b>' + esc(s.school) + '</b></a>' : '') + '</td>' +
+        rows += '<tr' + (i === 0 ? ' class="grpstart"' : '') + '><td>' + '<a class="plain' + (i ? ' grprep' : '') + '" href="' + schoolHref(s.school) + '"><b>' + esc(s.school) + '</b></a></td>' +
           '<td>' + esc(p.label) + '</td><td>' + (p.ordered ? covBar(p.inStock, p.ordered, p.status) : '') + '</td>' +
           '<td style="text-align:right">' + (p.inStock == null ? '<span class="muted">-</span>' : fmtNum(p.inStock)) + '</td><td style="text-align:right">' + fmtNum(p.ordered || 0) + '</td>' +
           '<td>' + (p.status ? '<span class="badge sm ' + (STOCK_CLASS[p.status] || 'b-mute') + '">' + esc(p.status) + '</span>' : '') + '</td></tr>';
@@ -4220,7 +4222,7 @@
     return '<div class="row" style="justify-content:flex-end;margin-top:16px;gap:8px">' + (useDb() && v.canEdit ? '<button type="button" class="btn sm" data-action="addon-counts">' + icon('pencil', 14, 2) + 'Shelf and ladder counts</button>' : '') +
       '<div class="field" style="width:260px"><label for="inv-rprod" class="sr-only">Product</label><select id="inv-rprod">' +
       ['All'].concat(Object.keys(names).sort()).map(function (n) { return '<option value="' + esc(n) + '"' + (n === pf ? ' selected' : '') + '>' + (n === 'All' ? 'All products' : esc(n)) + '</option>'; }).join('') + '</select></div></div>' +
-      '<section class="tablecard" aria-label="Rental stock"><div class="scroll"><table><thead><tr><th>School</th><th>Product</th><th style="width:28%">Coverage</th><th style="text-align:right">In stock</th><th style="text-align:right">Ordered</th><th>Status</th></tr></thead><tbody>' +
+      '<section class="tablecard" aria-label="Rental stock"><div class="scroll"><table data-tf="rentalstock" data-tf-cols="School,Status"><thead><tr><th>School</th><th>Product</th><th style="width:28%">Coverage</th><th style="text-align:right">In stock</th><th style="text-align:right">Ordered</th><th>Status</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="6"><div class="empty">No rental stock found in the Inventory Dashboard sheet.</div></td></tr>') +
       '</tbody></table></div><div class="tfoot"><span>' + (useDb() ? 'Rental (B2C) stock per school and product, read from WooCommerce. Shelf and ladder are counted by hand. Worst status first.' : 'Rental (B2C) stock per school and product, read from the Inventory Dashboard sheet that syncs with WooCommerce. Worst status first.') + (state.data.inventoryDashboardUrl ? ' <a href="' + esc(safeUrl(state.data.inventoryDashboardUrl)) + '" target="_blank" rel="noopener">Open the dashboard</a>' : '') + '</span></div></section>';
   }
@@ -4228,7 +4230,7 @@
   function invProducts() {
     var v = state.inv;
     return '<div class="row" style="justify-content:flex-end;margin-top:16px">' + (v.canEdit ? '<button type="button" class="btn sm" data-action="add-product">' + icon('plus', 14, 2) + 'Add a product</button>' : '') + '</div>' +
-      '<section class="tablecard" aria-label="Products"><div class="scroll"><table><thead><tr><th>Product</th><th>Category</th><th>Also called</th><th>Status</th></tr></thead><tbody>' +
+      '<section class="tablecard" aria-label="Products"><div class="scroll"><table data-tf="products" data-tf-cols="Category,Status"><thead><tr><th>Product</th><th>Category</th><th>Also called</th><th>Status</th></tr></thead><tbody>' +
       v.products.map(function (p) {
         return '<tr' + (v.canEdit ? ' class="clickrow" data-action="edit-product" data-id="' + esc(p.id) + '" tabindex="0"' : '') + '><td><b>' + esc(p.name) + '</b></td><td>' + esc(p.category) + '</td><td class="small muted">' + esc(p.aliases.join(', ')) + '</td><td>' + (p.active ? '<span class="badge sm b-good">Active</span>' : '<span class="badge sm b-mute">Retired</span>') + '</td></tr>';
       }).join('') + '</tbody></table></div><div class="tfoot"><span>"Also called" helps Pangia read notes like "3.2 CB" or "232 C" when importing.</span></div></section>';
@@ -4580,12 +4582,12 @@
   function viewSeason(query) {
     state.seasonMode = query.mode === 'collection' ? defaultSeasonMode() : (query.mode || state.seasonMode || defaultSeasonMode());
     return '<header class="pagehead"><div class="titles"><h1 class="h1">Season board</h1><p class="sub">Live delivery and collection progress for every rental school, from WooCommerce order statuses.</p></div>' +
-      '<div class="segbar" role="group" aria-label="Season">' + [['delivery', 'Deliveries'], ['fall', 'Fall collection'], ['spring', 'Spring collection']].concat(can('directory') && useDb() ? [['forecast', 'Forecast']] : []).map(function (x) { return '<button type="button" class="seg" data-seasonmode="' + x[0] + '" aria-pressed="' + (state.seasonMode === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div></header>' +
+      '<div class="segbar" role="group" aria-label="Season">' + [['delivery', 'Deliveries'], ['fall', 'Fall collection'], ['spring', 'Spring collection']].concat(useDb() ? [['forecast', 'Forecast']] : []).map(function (x) { return '<button type="button" class="seg" data-seasonmode="' + x[0] + '" aria-pressed="' + (state.seasonMode === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div></header>' +
       '<div id="season-body"><div class="kpis"><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div><div class="skel" style="height:118px"></div></div><div class="skel" style="height:420px;margin-top:20px"></div></div>';
   }
 
   function loadSeason() {
-    if (state.seasonMode === 'forecast') { if (!can('directory') || !useDb()) state.seasonMode = defaultSeasonMode(); else return loadForecast(); }
+    if (state.seasonMode === 'forecast') { if (!useDb()) state.seasonMode = defaultSeasonMode(); else return loadForecast(); }
     return seasonApi().then(function (r) { state.season = r; paintSeason(); })
       .catch(function (err) { if (err.code !== 'auth_expired') { var b = $('#season-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; } });
   }
@@ -4608,7 +4610,7 @@
       k(del ? 'Units delivered' : 'Units back', t.unitsDone, 'of ' + fmtNum(t.units), 'units') +
       k('Schools behind', t.behind, del ? 'Past move-in with orders left' : s.mode === 'spring' ? 'Past move-out with pickups left' : 'Needs move-out dates to track', 'behind') + '</section>' +
       '<section class="card"><div class="card-head"><h2>' + (del ? 'Deliveries' : 'Collections') + ' per day, last 3 weeks</h2><span class="small muted">' + (s.syncedAt ? 'Orders synced ' + esc(relTime(s.syncedAt)) : '') + '</span></div><div class="sbars">' + bars + '</div></section>' +
-      '<section class="tablecard" aria-label="Progress by school"><div class="scroll"><table><thead><tr><th>School</th><th style="width:30%">Progress</th><th style="text-align:right">' + (del ? 'Delivered' : 'Collected') + '</th><th style="text-align:right">To go</th><th>' + (del ? 'Move-in' : s.mode === 'spring' ? 'Move-out' : '') + '</th><th>Status</th><th></th></tr></thead><tbody>' +
+      '<section class="tablecard" aria-label="Progress by school"><div class="scroll"><table data-tf="season" data-tf-cols="Status"><thead><tr><th>School</th><th style="width:30%">Progress</th><th style="text-align:right">' + (del ? 'Delivered' : 'Collected') + '</th><th style="text-align:right">To go</th><th>' + (del ? 'Move-in' : s.mode === 'spring' ? 'Move-out' : '') + '</th><th>Status</th><th></th></tr></thead><tbody>' +
       (s.schools.length ? s.schools.map(function (x) {
         var sch = (state.data.schools || []).filter(function (y) { return norm(y.name) === norm(x.school); })[0];
         var log = sch && safeUrl(sch[del ? 'deliveryLogUrl' : 'collectionLogUrl']);
@@ -4625,7 +4627,8 @@
 
 
   /* ---------------------------------------------------------------- */
-  /* Season board forecast: real pace from the logs, and who is behind */
+  /* Season board forecast (Super Admins). Every pickup and CM task is */
+  /* loaded once, so school, hall, room and item filters are instant.  */
   /* ---------------------------------------------------------------- */
 
   var FC_ORDER = { Behind: 0, Stalled: 1, 'Not started': 2, 'At risk': 3, 'On track': 4, Done: 5 };
@@ -4634,7 +4637,7 @@
   function ymdNum(s) { var p = String(s).split('-'); return Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000; }
   function numYmd(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
   function fcDefaultRun() { var m = new Date().getMonth(); return m >= 9 || m === 0 ? 'Fall' : 'AY'; }
-  // Fall pickups aim to finish by Dec 22; year-long pickups by May 15. A manager can change it, and it is remembered on this browser.
+  // Fall pickups aim to finish by Dec 22; year-long pickups by May 15. A Super Admin can change it, and it is remembered on this browser.
   function fcTarget(run, today) {
     var saved = null;
     try { saved = localStorage.getItem('pangia_fc_target_' + run); } catch (e) { /* private mode */ }
@@ -4644,207 +4647,353 @@
   }
 
   // Pace is pickups per calendar day over the last 14 days (or since the first pickup, if that is sooner).
-  function fcCalc(total, collected, dayRows, today, target, first, last) {
-    var t = ymdNum(today), pending = total - collected;
+  function fcCalc(rows, today, target) {
+    var t = ymdNum(today), total = rows.length, first = '', last = '', collected = 0, recent = 0, week = 0;
+    rows.forEach(function (r) {
+      if (!fcDone(r)) return;
+      collected++;
+      if (!r.d) return;
+      if (!first || r.d < first) first = r.d;
+      if (r.d > last) last = r.d;
+    });
     var span = first ? Math.max(1, Math.min(14, t - ymdNum(first) + 1)) : 14;
-    var recent = 0, week = 0;
-    dayRows.forEach(function (r) { var d = ymdNum(r.d); if (d > t - span) recent += r.n; if (d > t - 7) week += r.n; });
-    var rate = recent / span;
-    var left = ymdNum(target) - t;
-    var needed = pending ? (left > 0 ? pending / left : null) : 0;
+    rows.forEach(function (r) { if (fcDone(r) && r.d) { var d = ymdNum(r.d); if (d > t - span && d <= t) recent++; if (d > t - 7 && d <= t) week++; } });
+    var pending = total - collected, rate = recent / span, left = ymdNum(target) - t;
+    var needed = pending ? (left >= 0 ? pending / Math.max(1, left) : null) : 0; // on the target day itself, all of it
     var predicted = !pending ? last : rate > 0 ? numYmd(t + Math.ceil(pending / rate)) : null;
     var late = predicted ? ymdNum(predicted) - ymdNum(target) : null;
-    var state;
-    if (!pending) state = 'Done';
-    else if (!collected) state = left <= 7 ? 'Behind' : 'Not started';
-    else if (last && t - ymdNum(last) > 7) state = 'Stalled';
-    else if (late > 0 || left <= 0) state = 'Behind';
-    else if (late > -3 || (needed && rate < needed)) state = 'At risk';
-    else state = 'On track';
-    return { total: total, collected: collected, pending: pending, rate: rate, week: week, needed: needed, predicted: predicted, late: late, left: left, state: state,
-      pct: total ? Math.round(collected / total * 100) : 0 };
+    var st;
+    if (!pending) st = 'Done';
+    else if (!collected) st = left <= 7 ? 'Behind' : 'Not started';
+    else if (last && t - ymdNum(last) > 7) st = 'Stalled';
+    else if (late > 0 || left <= 0) st = 'Behind';
+    else if (late > -3 || (needed && rate < needed)) st = 'At risk';
+    else st = 'On track';
+    return { total: total, collected: collected, pending: pending, rate: rate, week: week, needed: needed, predicted: predicted, late: late, left: left, state: st,
+      first: first, last: last, pct: total ? Math.round(collected / total * 100) : 0 };
   }
 
-  function fcPace(n) { return n == null ? '' : n >= 10 ? Math.round(n) : (Math.round(n * 10) / 10); }
+  function fcDone(r) { return r.st === 'Collected'; }
+  function fcPace(n) { return n == null ? '' : n >= 10 ? String(Math.round(n)) : String(Math.round(n * 10) / 10); }
+  // "4.2 a day", or "3 a week" when it's slower than one a day.
+  function fcRate(n) { return n == null ? '' : !n ? '0' : n >= 1 ? fcPace(n) + ' a day' : n * 7 >= 0.1 ? fcPace(n * 7) + ' a week' : 'under 1 a week'; }
+  function fcDay(d) { return esc(fmtYmd(d, { month: 'short', day: 'numeric' })); }
+  function fcKey(v) { return String(v || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function fcSort(a, b) { return String(a).localeCompare(String(b), 'en', { numeric: true, sensitivity: 'base' }); }
+  function fcGroup(rows, key) {
+    var out = {};
+    rows.forEach(function (r) { var k = fcKey(r[key]); (out[k] = out[k] || { key: k, name: r[key] || (key === 'h' ? 'No hall' : 'No room'), rows: [] }).rows.push(r); });
+    return Object.keys(out).map(function (k) { return out[k]; }).sort(function (a, b) { return fcSort(a.name, b.name); });
+  }
+  function fcFilters() { return state.fcF = state.fcF || { run: fcDefaultRun(), s: '', h: null, r: null, p: '' }; }
+  function fcSchool(id) { return (state.fc.schools[id] || {}).name || 'School not matched'; }
+  function fcTargetFor(id) {
+    var mo = fcFilters().run !== 'Fall' && id && state.fc.schools[id] && state.fc.schools[id].moveOut;
+    return mo || fcTarget(fcFilters().run, state.fc.today);
+  }
+  function fcInRun(r) { return fcFilters().run === 'Fall' ? r.run === 'Fall' : ['Fall', 'Summer'].indexOf(r.run) === -1; }
+  function fcInPlace(r) { var f = fcFilters(); return (!f.s || r.s === f.s) && (f.h === null || fcKey(r.h) === f.h) && (f.r === null || fcKey(r.r) === f.r); }
 
-  function loadForecast() {
-    state.fcRun = state.fcRun || fcDefaultRun();
-    return PangiaDB.seasonForecast(state.fcRun).then(function (f) { state.fc = f; paintForecast(); }, function (err) {
+  function loadForecast(quiet) {
+    return PangiaDB.seasonRows(dbAppNames()).then(function (f) {
+      state.fcAt = Date.now();
+      var sig = JSON.stringify(f);
+      if (quiet && sig === state.fcSig) { var u = $('#fc-updated'); if (u) u.textContent = fcUpdated(); return; }
+      state.fcSig = sig; state.fc = f;
+      // Don't redraw under someone who is typing or choosing; the next refresh catches up.
+      var act = document.activeElement;
+      if (quiet && act && act.closest && act.closest('#season-body') && /^(INPUT|SELECT)$/.test(act.tagName)) { state.fcSig = ''; return; }
+      paintForecast();
+    }, function (err) {
+      if (quiet) return;
       var b = $('#season-body'); if (b) b.innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
     });
   }
+  function fcUpdated() { return 'Checked ' + relTime(new Date(state.fcAt).toISOString()) + (state.fc && state.fc.syncedAt ? ' · last log change copied ' + relTime(state.fc.syncedAt) : ''); }
+
+  // Goes to a school, hall or room. Clears what no longer applies.
+  function fcGo(s, h, r) {
+    var f = fcFilters();
+    f.s = s || ''; f.h = h == null ? null : h; f.r = r == null ? null : r;
+    if (state.tf) { delete state.tf['fc-pick']; delete state.tf['fc-task']; delete state.tf['fc-group']; }
+    paintForecast();
+    var b = $('#season-body');
+    if (b && b.getBoundingClientRect().top < 0) window.scrollTo(0, b.getBoundingClientRect().top + window.scrollY - 80);
+  }
 
   // Burn-up: pickups so far, the projected line to the finish, and the target date.
-  function fcChart(f, all, target, today) {
+  function fcChart(rows, all, target, today) {
     var total = all.total;
     if (!total) return '';
-    var byDay = {};
-    f.days.forEach(function (r) { byDay[r.d] = (byDay[r.d] || 0) + r.n; });
-    var keys = Object.keys(byDay).sort();
-    var start = keys.length ? Math.min(ymdNum(keys[0]), ymdNum(today) - 14) : ymdNum(today) - 21;
+    var byDay = {}, dated = 0;
+    rows.forEach(function (r) { if (fcDone(r) && r.d) { byDay[r.d] = (byDay[r.d] || 0) + 1; dated++; } });
     var tNum = ymdNum(today), tgt = ymdNum(target);
+    var start = all.first ? Math.min(ymdNum(all.first), tNum - 14) : tNum - 21;
     var endPred = all.predicted ? ymdNum(all.predicted) : tNum + 30;
     var end = Math.min(start + 150, Math.max(tgt, endPred, tNum) + 3);
-    var W = 760, H = 230, L = 44, R = 16, T = 14, B = 30;
+    var W = 760, H = 230, L = 44, R = 16, T = 22, B = 30;
     var x = function (d) { return L + (d - start) / Math.max(1, end - start) * (W - L - R); };
     var y = function (v) { return T + (1 - v / total) * (H - T - B); };
-    var undated = Math.max(0, all.collected - keys.reduce(function (a, k) { return a + byDay[k]; }, 0));
-    var cum = undated, pts = ['M' + x(start).toFixed(1) + ',' + y(cum).toFixed(1)];
+    var cum = all.collected - dated, pts = ['M' + x(start).toFixed(1) + ',' + y(cum).toFixed(1)];
     for (var d = start; d <= tNum; d++) { cum += byDay[numYmd(d)] || 0; pts.push('L' + x(d).toFixed(1) + ',' + y(cum).toFixed(1)); }
     var area = pts.join(' ') + ' L' + x(tNum).toFixed(1) + ',' + y(0) + ' L' + x(start).toFixed(1) + ',' + y(0) + ' Z';
-    var proj = all.pending && all.predicted ? '<path d="M' + x(tNum).toFixed(1) + ',' + y(all.collected).toFixed(1) + ' L' + x(Math.min(endPred, end)).toFixed(1) + ',' + y(Math.min(total, all.collected + all.rate * (Math.min(endPred, end) - tNum))).toFixed(1) + '" class="fc-proj"/>' : '';
-    var ticks = '';
-    var step = Math.max(7, Math.ceil((end - start) / 7 / 7) * 7);
-    for (var k = start; k <= end; k += step) ticks += '<text x="' + x(k).toFixed(1) + '" y="' + (H - 8) + '" class="fc-tick" text-anchor="middle">' + esc(fmtYmd(numYmd(k), { month: 'short', day: 'numeric' })) + '</text>';
-    var yt = [0, 0.5, 1].map(function (p) { var v = Math.round(total * p); return '<text x="' + (L - 8) + '" y="' + (y(v) + 4).toFixed(1) + '" class="fc-tick" text-anchor="end">' + fmtNum(v) + '</text><line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" class="fc-grid"/>'; }).join('');
-    return '<svg class="fc-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Pickups so far: ' + all.collected + ' of ' + total + '. ' + (all.predicted ? 'Predicted finish ' + fmtYmd(all.predicted) : 'No finish date yet') + '. Target ' + fmtYmd(target) + '.">' +
-      yt + ticks +
-      '<path d="' + area + '" class="fc-area"/><path d="' + pts.join(' ') + '" class="fc-line"/>' + proj +
-      (tgt <= end ? '<line x1="' + x(tgt).toFixed(1) + '" x2="' + x(tgt).toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" class="fc-target"/><text x="' + (x(tgt) - 6).toFixed(1) + '" y="' + (T + 12) + '" class="fc-label" text-anchor="end">Target</text>' : '') +
+    var pe = Math.min(endPred, end);
+    var proj = all.pending && all.predicted ? '<path d="M' + x(tNum).toFixed(1) + ',' + y(all.collected).toFixed(1) + ' L' + x(pe).toFixed(1) + ',' + y(Math.min(total, all.collected + all.rate * (pe - tNum))).toFixed(1) + '" class="fc-proj"/>' : '';
+    var ticks = '', step = Math.max(7, Math.ceil((end - start) / 49) * 7);
+    for (var k = start; k <= end; k += step) ticks += '<text x="' + x(k).toFixed(1) + '" y="' + (H - 8) + '" class="fc-tick" text-anchor="middle">' + fcDay(numYmd(k)) + '</text>';
+    var yv = [0, Math.round(total / 2), total].filter(function (v, i, a) { return a.indexOf(v) === i; });
+    var yt = yv.map(function (v) { return '<text x="' + (L - 8) + '" y="' + (y(v) + 4).toFixed(1) + '" class="fc-tick" text-anchor="end">' + fmtNum(v) + '</text><line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" class="fc-grid"/>'; }).join('');
+    return '<svg class="fc-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Picked up so far: ' + all.collected + ' of ' + total + '. ' + (all.predicted ? 'Predicted finish ' + esc(fmtYmd(all.predicted)) : 'No finish date yet') + '. Target ' + esc(fmtYmd(target)) + '.">' +
+      yt + ticks + '<path d="' + area + '" class="fc-area"/><path d="' + pts.join(' ') + '" class="fc-line"/>' + proj +
+      (tgt >= start && tgt <= end ? '<line x1="' + x(tgt).toFixed(1) + '" x2="' + x(tgt).toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" class="fc-target"/><text x="' + (x(tgt) - 6).toFixed(1) + '" y="' + (T + 12) + '" class="fc-label" text-anchor="end">Target</text>' : '') +
       '<circle cx="' + x(tNum).toFixed(1) + '" cy="' + y(all.collected).toFixed(1) + '" r="5" class="fc-now"/>' +
-      (all.predicted && all.pending && endPred <= end ? '<circle cx="' + x(endPred).toFixed(1) + '" cy="' + y(total).toFixed(1) + '" r="4" class="fc-end"/><text x="' + (x(endPred) - 8).toFixed(1) + '" y="' + (y(total) - 10).toFixed(1) + '" class="fc-label" text-anchor="end">Finish ' + esc(fmtYmd(all.predicted, { month: 'short', day: 'numeric' })) + '</text>' : '') +
-      '</svg><div class="fc-legend small muted"><span><i class="l-done"></i>Picked up</span>' + (proj ? '<span><i class="l-proj"></i>At today\'s pace</span>' : '') + '<span><i class="l-target"></i>Target</span></div>';
+      (all.predicted && all.pending && endPred <= end ? '<circle cx="' + x(endPred).toFixed(1) + '" cy="' + y(total).toFixed(1) + '" r="4" class="fc-end"/><text x="' + (x(endPred) - 8).toFixed(1) + '" y="' + (y(total) - 9).toFixed(1) + '" class="fc-label" text-anchor="end">Finish ' + fcDay(all.predicted) + '</text>' : '') +
+      '</svg><div class="fc-legend small muted"><span><i></i>Picked up</span>' + (proj ? '<span><i class="l-proj"></i>At today\'s pace</span>' : '') + '<span><i class="l-target"></i>Target</span></div>';
   }
 
+  // The filters at the top. Everything below follows them.
+  function fcBar() {
+    var f = fcFilters(), fc = state.fc;
+    var waiting = {};
+    fc.pickups.filter(fcInRun).forEach(function (r) { if (!fcDone(r)) waiting[r.s] = (waiting[r.s] || 0) + 1; });
+    var ids = Object.keys(fc.schools).sort(function (a, b) { return fcSort(fcSchool(a), fcSchool(b)); });
+    var halls = f.s ? fcGroup(fc.pickups.filter(function (r) { return r.s === f.s && fcInRun(r); }).concat(fc.tasks.filter(function (t) { return t.s === f.s && fcOpen(t); })), 'h') : [];
+    var rooms = f.h !== null ? fcGroup(fc.pickups.filter(fcInRun).concat(fc.tasks.filter(fcOpen)).filter(function (r) { return r.s === f.s && fcKey(r.h) === f.h; }), 'r') : [];
+    var items = {};
+    fc.pickups.filter(fcInRun).forEach(function (r) { if (r.p && (!f.s || r.s === f.s)) items[r.p] = 1; });
+    if (f.p) items[f.p] = 1;
+    var opt = function (v, label, on) { return '<option value="' + esc(v) + '"' + (on ? ' selected' : '') + '>' + esc(label) + '</option>'; };
+    var sel = function (id, label, body, off) { return '<div class="field"><label for="' + id + '">' + label + '</label><select id="' + id + '" class="fc-sel"' + (off ? ' disabled' : '') + '>' + body + '</select></div>'; };
+    var any = f.s || f.p;
+    return '<section class="card fc-bar" aria-label="Filters"><div class="segbar" role="group" aria-label="Which pickups">' + [['Fall', 'Fall pickups'], ['AY', 'Year-long pickups']].map(function (x) {
+        return '<button type="button" class="seg" data-action="fc-run" data-run="' + x[0] + '" aria-pressed="' + (f.run === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="fc-fields">' +
+      sel('fc-s', 'School', opt('', 'All schools', !f.s) + ids.map(function (id) { return opt(id, fcSchool(id) + (waiting[id] ? ' (' + waiting[id] + ' waiting)' : ''), id === f.s); }).join('')) +
+      sel('fc-h', 'Hall', f.s ? opt('*', 'All halls', f.h === null) + halls.map(function (g) { return opt(g.key, g.name, g.key === f.h); }).join('') : opt('*', 'Pick a school first', true), !f.s) +
+      sel('fc-r', 'Room', f.h !== null ? opt('*', 'All rooms', f.r === null) + rooms.map(function (g) { return opt(g.key, g.name, g.key === f.r); }).join('') : opt('*', 'Pick a hall first', true), f.h === null) +
+      sel('fc-p', 'Item', opt('', 'All items', !f.p) + Object.keys(items).sort(fcSort).map(function (p) { return opt(p, p, p === f.p); }).join('')) +
+      '<div class="field"><label for="fc-target">Target date</label><input type="date" id="fc-target" value="' + esc(fcTarget(f.run, fc.today)) + '"></div>' +
+      (any ? '<button type="button" class="btn" data-action="fc-clear">Clear filters</button>' : '') + '</div>' +
+      '<div class="fc-foot"><nav class="fc-crumbs" aria-label="Where you are">' + fcCrumbs() + '</nav><span class="small muted" id="fc-updated">' + esc(fcUpdated()) + '</span></div></section>';
+  }
+  function fcName(rows, key, val) { var hit = rows.filter(function (r) { return fcKey(r[key]) === val; })[0]; return (hit && hit[key]) || (key === 'h' ? 'No hall' : 'No room'); }
+  function fcCrumbs() {
+    var f = fcFilters(), all = state.fc.pickups.concat(state.fc.tasks).filter(function (r) { return r.s === f.s; });
+    var parts = [['All schools', '', null, null]];
+    if (f.s) parts.push([fcSchool(f.s), f.s, null, null]);
+    if (f.h !== null) parts.push([fcName(all, 'h', f.h), f.s, f.h, null]);
+    if (f.r !== null) parts.push(['Room ' + fcName(all, 'r', f.r), f.s, f.h, f.r]);
+    return parts.map(function (p, i) {
+      return i === parts.length - 1 ? '<b aria-current="page">' + esc(p[0]) + '</b>'
+        : '<button type="button" data-action="fc-go" data-s="' + esc(p[1]) + '"' + (p[2] !== null ? ' data-h="' + esc(p[2]) + '"' : '') + '>' + esc(p[0]) + '</button>' + icon('chev', 13, 2);
+    }).join('');
+  }
+
+  // Schools, then halls, then rooms: whichever is one step below the current view.
+  function fcBreakdown(rows) {
+    var f = fcFilters(), today = state.fc.today;
+    if (!rows.length || f.r !== null) return '';
+    var bar = function (c) { return '<div class="sprog"><i class="' + (c.state === 'Behind' || c.state === 'Stalled' ? 'bad' : c.state === 'Done' || c.state === 'On track' ? 'good' : '') + '" style="width:' + c.pct + '%"></i></div><span class="small muted">' + fmtNum(c.collected) + ' of ' + fmtNum(c.total) + '</span>'; };
+    var last = function (c) { return c.last ? fcDay(c.last) : '<span class="muted">None yet</span>'; };
+    var worst = function (a, b) { return (FC_ORDER[a.c.state] - FC_ORDER[b.c.state]) || (b.c.pending - a.c.pending) || fcSort(a.name, b.name); };
+    if (!f.s) {
+      var by = {};
+      rows.forEach(function (r) { (by[r.s] = by[r.s] || []).push(r); });
+      var list = Object.keys(by).map(function (id) { return { id: id, name: fcSchool(id), c: fcCalc(by[id], today, fcTargetFor(id)), halls: fcGroup(by[id].filter(function (r) { return !fcDone(r); }), 'h').length }; }).sort(worst);
+      return '<section class="tablecard" aria-labelledby="fc-g-h"><div class="card-head fc-th"><h2 id="fc-g-h">Schools</h2><span class="hint">Most behind first. Click a school to see its halls.</span></div>' +
+        '<div class="scroll"><table data-tf="fc-group" data-tf-cols="Status,Campus Manager@cm"><thead><tr><th>School</th><th>Status</th><th style="width:20%">Progress</th><th class="num">Waiting</th><th>Pace</th><th>Needed</th><th>Predicted finish</th><th>Last pickup</th></tr></thead><tbody>' +
+        list.map(function (g) {
+          var c = g.c, cms = (state.fc.schools[g.id] || {}).cms || '';
+          var fin = c.state === 'Done' ? '<span class="muted">' + (c.last ? 'Finished ' + fcDay(c.last) : 'Finished') + '</span>' : c.predicted ? fcDay(c.predicted) + (c.late > 0 ? ' <span class="fc-bad small">' + c.late + 'd late</span>' : c.late < 0 ? ' <span class="fc-good small">' + (-c.late) + 'd early</span>' : '') : '<span class="muted">No recent pickups</span>';
+          return '<tr class="clickrow" data-action="fc-go" data-s="' + esc(g.id) + '" tabindex="0" data-f-cm="' + esc(cms ? cms.split(', ').join('|') : 'No Campus Manager') + '"><td><b>' + esc(g.name) + '</b><div class="small muted">' + esc(cms || 'No Campus Manager') + '</div></td>' +
+            '<td><span class="badge sm ' + FC_BADGE[c.state] + '">' + c.state + '</span></td><td>' + bar(c) + '</td>' +
+            '<td class="num"><b>' + fmtNum(c.pending) + '</b>' + (c.pending ? '<div class="small muted">' + g.halls + (g.halls === 1 ? ' hall' : ' halls') + '</div>' : '') + '</td>' +
+            '<td class="small" style="white-space:nowrap">' + (c.pending ? fcRate(c.rate) : '') + '</td><td class="small" style="white-space:nowrap">' + (!c.pending ? '' : c.needed == null ? '<span class="fc-bad">Target passed</span>' : fcRate(c.needed)) + '</td>' +
+            '<td class="small" style="white-space:nowrap">' + fin + '</td><td class="small" style="white-space:nowrap">' + last(c) + '</td></tr>';
+        }).join('') + '</tbody></table></div><div class="tfoot"><span>Pace is pickups over the last 14 days. Needed is what it takes to finish by the target. From the Collection Logs.</span></div></section>';
+    }
+    var tg = fcTargetFor(f.s);
+    if (f.h === null) {
+      var halls = fcGroup(rows, 'h').map(function (g) { g.c = fcCalc(g.rows, today, tg); return g; }).sort(worst);
+      return '<section class="tablecard" aria-labelledby="fc-g-h"><div class="card-head fc-th"><h2 id="fc-g-h">Halls</h2><span class="hint">Most behind first. Click a hall to see its rooms.</span></div>' +
+        '<div class="scroll"><table data-tf="fc-group" data-tf-cols="Status"><thead><tr><th>Hall</th><th>Status</th><th style="width:28%">Progress</th><th class="num">Waiting</th><th class="num">Rooms left</th><th>Last pickup</th></tr></thead><tbody>' +
+        halls.map(function (g) {
+          var rl = fcGroup(g.rows.filter(function (r) { return !fcDone(r); }), 'r').length, ra = fcGroup(g.rows, 'r').length;
+          return '<tr class="clickrow" data-action="fc-go" data-s="' + esc(f.s) + '" data-h="' + esc(g.key) + '" tabindex="0"><td><b>' + esc(g.name) + '</b></td><td><span class="badge sm ' + FC_BADGE[g.c.state] + '">' + g.c.state + '</span></td><td>' + bar(g.c) + '</td>' +
+            '<td class="num"><b>' + fmtNum(g.c.pending) + '</b></td><td class="num">' + rl + ' of ' + ra + '</td><td class="small">' + last(g.c) + '</td></tr>';
+        }).join('') + '</tbody></table></div></section>';
+    }
+    var rms = fcGroup(rows, 'r').map(function (g) { g.left = g.rows.filter(function (r) { return !fcDone(r); }).length; return g; });
+    var open = rms.filter(function (g) { return g.left; }).length;
+    return '<section class="card" aria-labelledby="fc-g-h"><div class="card-head"><h2 id="fc-g-h">Rooms</h2><span class="hint">' + (open ? open + ' of ' + rms.length + ' still waiting. Click a room for its items.' : 'All ' + rms.length + ' done') + '</span></div><div class="fc-rooms">' +
+      rms.map(function (g) {
+        return '<button type="button" class="fc-room ' + (!g.left ? 'done' : g.left < g.rows.length ? 'part' : '') + '" data-action="fc-go" data-s="' + esc(f.s) + '" data-h="' + esc(f.h) + '" data-r="' + esc(g.key) + '"><b>' + esc(g.name) + '</b><span>' + (g.left ? g.left + ' waiting' : 'Done') + '</span></button>';
+      }).join('') + '</div></section>';
+  }
+
+  function fcOpen(t) { return !t.st || t.st === 'Pending'; }
+
+  // Every pickup, or every open CM task, in the current view.
+  function fcDetail(rows, tasks) {
+    var f = fcFilters(), tab = state.fcTab || 'pick', today = state.fc.today;
+    var open = tasks.filter(fcOpen).sort(function (a, b) { return String(a.a0 || '9').localeCompare(String(b.a0 || '9')); });
+    var sorted = rows.slice().sort(function (a, b) { return (fcDone(a) - fcDone(b)) || (fcDone(a) ? String(b.d).localeCompare(String(a.d)) : 0) || fcSort(fcSchool(a.s), fcSchool(b.s)) || fcSort(a.h, b.h) || fcSort(a.r, b.r); });
+    var place = function (r) { return (f.s ? '' : '<td>' + esc(fcSchool(r.s)) + '</td>') + '<td>' + esc(r.h || '') + '</td><td>' + esc(r.r || '') + '</td>'; };
+    var ph = (f.s ? '' : '<th>School</th>') + '<th>Hall</th><th>Room</th>';
+    var seg = '<div class="segbar" role="group" aria-label="Details">' + [['pick', 'Pickups', rows.length], ['task', 'Open CM tasks', open.length]].map(function (x) {
+      return '<button type="button" class="seg" data-action="fc-tab" data-tab="' + x[0] + '" aria-pressed="' + (tab === x[0]) + '">' + x[1] + '<span>' + fmtNum(x[2]) + '</span></button>'; }).join('') + '</div>';
+    var body;
+    if (tab === 'task') {
+      body = open.length ? '<div class="scroll fc-tall"><table data-tf="fc-task" data-tf-cols="School,Hall,Waiting@age"><thead><tr>' + ph + '<th>Task</th><th>Added</th><th>Waiting</th></tr></thead><tbody>' + open.map(function (t) {
+        var age = t.a0 ? ymdNum(today) - ymdNum(t.a0) : null;
+        return '<tr data-f-age="' + (age == null ? 'No date' : age > 14 ? 'Over 2 weeks' : age > 7 ? '1 to 2 weeks' : 'Up to a week') + '">' + place(t) + '<td>' + esc(t.a) + '</td><td class="small" style="white-space:nowrap">' + (t.a0 ? fcDay(t.a0) : '') + '</td><td>' + (age == null ? '' : '<span class="badge sm ' + (age > 14 ? 'b-bad' : age > 7 ? 'b-warn' : 'b-good') + '">' + age + (age === 1 ? ' day' : ' days') + '</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="empty">No open Campus Manager tasks here.</div>';
+    } else {
+      body = sorted.length ? '<div class="scroll fc-tall"><table data-tf="fc-pick" data-tf-cols="School,Hall,Item,Status,Collected by"><thead><tr>' + ph + '<th>Item</th><th>Status</th><th>Collected by</th><th>When</th></tr></thead><tbody>' + sorted.map(function (r) {
+        var tm = r.t && r.t.slice(0, 10) === r.d ? (r.x ? ', ' : ', about ') + fcClock(+r.t.slice(11, 13) * 60 + +r.t.slice(14, 16)) : '';
+        return '<tr>' + place(r) + '<td>' + esc(r.p) + '</td><td><span class="badge sm ' + (fcDone(r) ? 'b-good' : 'b-warn') + '">' + (fcDone(r) ? 'Collected' : esc(r.st && r.st !== 'Pending' ? r.st : 'Waiting')) + '</span></td><td>' + (fcDone(r) ? esc(r.by || 'Not recorded') : '') + '</td><td class="small" style="white-space:nowrap">' + (fcDone(r) ? (r.d ? fcDay(r.d) + tm : '<span class="muted">No date</span>') : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="empty">No pickups here for this run.</div>';
+    }
+    return '<section class="tablecard" aria-label="Details"><div class="card-head fc-th">' + seg + '</div>' + body + '</section>';
+  }
+
+  function fcClock(min) { if (min == null) return ''; min = Math.round(min); var h = Math.floor(min / 60), m = min % 60; return (h % 12 || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' am' : ' pm'); }
 
   // Hour by hour, from pickup times. Shown once there are enough timed pickups to mean something.
-  function fcClock(min) { if (min == null) return ''; var h = Math.floor(min / 60), m = Math.round(min % 60); if (m === 60) { h++; m = 0; } return (h % 12 || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' am' : ' pm'); }
-  function fcRhythm(t) {
-    var head = '<section class="card" style="margin-top:16px"><div class="card-head"><h2>Pickup day, hour by hour</h2><span class="hint">Eastern time</span></div>';
-    if (!t || (t.count || 0) < 5) {
-      return head + '<div class="fc-wait"><b>Collecting pickup times' + (t && t.count ? ': ' + t.count + ' so far' : '') + '.</b> Every pickup marked Collected from today on gets a time: the exact minute when it\'s marked in Pangia, or within about 7 minutes when it\'s marked in the Sheet or the Collections app. ' +
-        'This section fills in after 5 timed pickups, with the busiest hours, when each person usually starts and finishes, and the time between pickups.</div></section>';
+  function fcRhythm(rows) {
+    var timed = rows.filter(function (r) { return fcDone(r) && r.t; }).sort(function (a, b) { return a.t < b.t ? -1 : 1; });
+    var head = '<section class="card"><div class="card-head"><h2>Pickup day, hour by hour</h2><span class="hint">Eastern time</span></div>';
+    if (timed.length < 5) {
+      return head + '<div class="fc-wait"><b>Collecting pickup times' + (timed.length ? ': ' + timed.length + ' so far' : '') + '.</b> Each pickup marked Collected gets a time: the exact minute in Pangia, or within about 7 minutes from the Sheet or the Collections app. This fills in after 5 timed pickups in this view.</div></section>';
     }
-    var hrs = {}, top = 1;
-    (t.hours || []).forEach(function (h) { hrs[h.h] = h.n; top = Math.max(top, h.n); });
-    var lo = 7, hi = 21;
-    (t.hours || []).forEach(function (h) { lo = Math.min(lo, h.h); hi = Math.max(hi, h.h); });
-    var busy = (t.hours || []).slice().sort(function (a, b) { return b.n - a.n; })[0];
-    var lab = function (h) { return (h % 12 || 12) + (h < 12 ? 'a' : 'p'); };
+    var hrs = {}, who = {}, top = 1, lo = 7, hi = 21, busy = null;
+    timed.forEach(function (r) {
+      var h = +r.t.slice(11, 13), min = h * 60 + +r.t.slice(14, 16), d = r.t.slice(0, 10), n = r.by || 'Not recorded';
+      hrs[h] = (hrs[h] || 0) + 1; top = Math.max(top, hrs[h]); lo = Math.min(lo, h); hi = Math.max(hi, h);
+      var p = who[n] = who[n] || { name: n, n: 0, days: {} };
+      p.n++; (p.days[d] = p.days[d] || []).push(min);
+    });
+    Object.keys(hrs).forEach(function (h) { if (busy === null || hrs[h] > hrs[busy]) busy = +h; });
+    var lab = function (h) { return (h % 12 || 12) + (h < 12 ? 'am' : 'pm'); };
     var bars = '';
-    for (var h = lo; h <= hi; h++) bars += '<div class="sbar" title="' + lab(h) + ': ' + (hrs[h] || 0) + '"><i style="height:' + Math.max(2, Math.round((hrs[h] || 0) / top * 110)) + 'px' + (busy && busy.h === h ? ';background:var(--good, #2E8B3E)' : '') + '"></i><span>' + (h % 2 ? '' : lab(h)) + '</span></div>';
-    var people = (t.people || []).filter(function (p) { return p.n >= 2; });
-    return head + '<p class="fc-sub">Most pickups happen around <b>' + (busy ? lab(busy.h) + 'm' : '') + '</b>. ' + fmtNum(t.count) + ' timed pickups since ' + esc(fmtYmd(t.since, { month: 'short', day: 'numeric' })) + (t.exact ? ', ' + fmtNum(t.exact) + ' to the minute' : '') + '.</p>' +
+    for (var h = lo; h <= hi; h++) bars += '<div class="sbar" title="' + lab(h) + ': ' + (hrs[h] || 0) + '"><i style="height:' + Math.max(2, Math.round((hrs[h] || 0) / top * 110)) + 'px' + (busy === h ? ';background:var(--good, #2E8B3E)' : '') + '"></i><span>' + (h % 2 ? '&nbsp;' : lab(h)) + '</span></div>';
+    var avg = function (a) { return a.length ? a.reduce(function (x, y2) { return x + y2; }, 0) / a.length : null; };
+    var people = Object.keys(who).map(function (k) {
+      var p = who[k], ds = Object.keys(p.days).map(function (d) { return p.days[d]; }), gaps = [], span = 0, n = 0;
+      ds.forEach(function (m) { for (var i = 1; i < m.length; i++) if (m[i] > m[i - 1] && m[i] - m[i - 1] <= 90) gaps.push(m[i] - m[i - 1]); if (m[m.length - 1] > m[0]) { span += (m[m.length - 1] - m[0]) / 60; n += m.length; } });
+      return { name: p.name, n: p.n, days: ds.length, start: avg(ds.map(function (m) { return m[0]; })), end: avg(ds.map(function (m) { return m[m.length - 1]; })), gap: avg(gaps), perHour: span ? n / span : null };
+    }).filter(function (p) { return p.n >= 2; }).sort(function (a, b) { return b.n - a.n; });
+    var none = '<span class="muted">Not yet</span>';
+    return head + '<p class="fc-sub">Most pickups happen around <b>' + lab(busy) + '</b>. ' + fmtNum(timed.length) + ' timed pickups since ' + fcDay(timed[0].t.slice(0, 10)) + '.</p>' +
       '<div class="sbars" style="grid-template-columns:repeat(' + (hi - lo + 1) + ', minmax(0, 1fr))">' + bars + '</div>' +
-      (people.length ? '<div class="scroll" style="margin-top:18px"><table><thead><tr><th>Person</th><th class="num">Timed pickups</th><th>Usually starts</th><th>Usually finishes</th><th class="num">Minutes between pickups</th><th class="num">Pickups an hour</th></tr></thead><tbody>' +
-        people.map(function (p) {
-          return '<tr><td><b>' + esc(p.name) + '</b><div class="small muted">' + p.days + (p.days === 1 ? ' day' : ' days') + '</div></td><td class="num">' + fmtNum(p.n) + '</td><td>' + fcClock(p.start) + '</td><td>' + fcClock(p.end) + '</td>' +
-            '<td class="num">' + (p.gap != null ? fcPace(p.gap) : '<span class="muted">Not yet</span>') + '</td><td class="num">' + (p.perHour != null ? fcPace(p.perHour) : '<span class="muted">Not yet</span>') + '</td></tr>';
-        }).join('') + '</tbody></table></div><p class="small muted" style="margin-top:8px">Minutes between pickups counts gaps under 90 minutes on the same day, so breaks don\'t skew it.</p>' : '') +
-      '</section>';
+      (people.length ? '<div class="scroll" style="margin-top:18px"><table><thead><tr><th>Person</th><th class="num">Timed</th><th>Starts</th><th>Finishes</th><th class="num">Minutes between</th><th class="num">An hour</th></tr></thead><tbody>' + people.map(function (p) {
+        return '<tr><td><b>' + esc(p.name) + '</b><div class="small muted">' + p.days + (p.days === 1 ? ' day' : ' days') + '</div></td><td class="num">' + p.n + '</td><td>' + fcClock(p.start) + '</td><td>' + fcClock(p.end) + '</td><td class="num">' + (p.gap != null ? fcPace(p.gap) : none) + '</td><td class="num">' + (p.perHour != null ? fcPace(p.perHour) : none) + '</td></tr>';
+      }).join('') + '</tbody></table></div><p class="small muted" style="margin-top:8px">Gaps over 90 minutes are left out, so breaks don\'t skew the averages.</p>' : '') + '</section>';
   }
-  function paintForecast() {
-    var b = $('#season-body'), f = state.fc;
-    if (!b || !f || parseRoute().name !== 'season' || state.seasonMode !== 'forecast') return;
-    var today = f.today, run = f.run, target = fcTarget(run, today);
-    var rowsBy = {};
-    f.days.forEach(function (r) { (rowsBy[r.s] = rowsBy[r.s] || []).push(r); });
-    var schools = f.schools.map(function (s) {
-      var tg = run !== 'Fall' && s.moveOut ? s.moveOut : target;
-      var c = fcCalc(s.total, s.collected, rowsBy[s.id] || [], today, tg, s.first, s.last);
-      c.name = s.name; c.cms = s.cms; c.last = s.last; c.target = tg; c.ownTarget = tg !== target;
-      return c;
-    }).sort(function (a, b2) { return (FC_ORDER[a.state] - FC_ORDER[b2.state]) || ((b2.late || 0) - (a.late || 0)) || (b2.pending - a.pending); });
-    var tot = schools.reduce(function (a, s) { a.total += s.total; a.collected += s.collected; return a; }, { total: 0, collected: 0 });
-    var firsts = f.schools.map(function (s) { return s.first; }).filter(Boolean).sort(), lasts = f.schools.map(function (s) { return s.last; }).filter(Boolean).sort();
-    var all = fcCalc(tot.total, tot.collected, f.days, today, target, firsts[0], lasts[lasts.length - 1]);
-    var counts = {}; schools.forEach(function (s) { counts[s.state] = (counts[s.state] || 0) + 1; });
-    var behind = (counts.Behind || 0) + (counts.Stalled || 0);
-    var runName = run === 'Fall' ? 'fall pickups' : 'year-long pickups';
 
-    // The headline, in plain words.
-    var head;
-    if (!all.total) head = 'No ' + runName + ' are on the Collection Logs yet.';
-    else if (!all.pending) head = 'Every one of the ' + fmtNum(all.total) + ' ' + runName + ' is done.';
-    else if (!all.predicted) head = fmtNum(all.pending) + ' ' + runName + ' are still waiting, and nothing has been picked up in the last 14 days, so there\'s no finish date yet.';
-    else head = 'At today\'s pace of <b>' + fcPace(all.rate) + ' a day</b>, the last of the ' + fmtNum(all.pending) + ' remaining ' + runName + ' is done on <b>' + esc(fmtYmd(all.predicted, { weekday: 'short', month: 'short', day: 'numeric' })) + '</b>, ' +
-      (all.late > 0 ? '<span class="fc-bad">' + all.late + (all.late === 1 ? ' day' : ' days') + ' after</span> the target.' : all.late < 0 ? '<span class="fc-good">' + (-all.late) + (all.late === -1 ? ' day' : ' days') + ' before</span> the target.' : 'right on the target.') +
-      (all.left > 0 && all.needed ? ' Finishing by the target would take <b>' + fcPace(all.needed) + ' a day</b>.' : '');
-
-    var runs = [['Fall', 'Fall pickups'], ['AY', 'Year-long pickups']];
-    var html = '<section class="card fc-hero"><div class="fc-hero-top"><div class="segbar" role="group" aria-label="Which pickups">' + runs.map(function (x) {
-        return '<button type="button" class="seg" data-action="fc-run" data-run="' + x[0] + '" aria-pressed="' + (run === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>' +
-      '<label class="fc-target-pick"><span class="small muted">Target date</span><input type="date" id="fc-target" value="' + esc(target) + '"></label></div>' +
-      '<p class="fc-head">' + head + '</p>' +
-      '<div class="fc-states">' + ['Behind', 'Stalled', 'Not started', 'At risk', 'On track', 'Done'].filter(function (k) { return counts[k]; }).map(function (k) {
-        return '<span class="badge ' + FC_BADGE[k] + '">' + counts[k] + ' ' + esc(k.toLowerCase()) + '</span>'; }).join('') + '</div>' +
-      fcChart(f, all, target, today) + '</section>';
-
-    var k = function (label, v, note) { return '<div class="kpi"><span class="label">' + esc(label) + '</span><span class="value">' + v + '</span><span class="small muted">' + note + '</span></div>'; };
-    html += '<section class="kpis" style="margin-top:16px">' +
-      k('Picked up', fmtNum(all.collected), all.pct + '% of ' + fmtNum(all.total)) +
-      k('Pace', fcPace(all.rate) + '<small> a day</small>', all.needed ? 'needs ' + fcPace(all.needed) + ' a day to finish on time' : fmtNum(all.week) + ' in the last 7 days') +
-      k('Predicted finish', all.predicted ? esc(fmtYmd(all.predicted, { month: 'short', day: 'numeric' })) : '<span class="muted">Not yet</span>', 'target ' + esc(fmtYmd(target, { month: 'short', day: 'numeric' }))) +
-      k('Schools behind', fmtNum(behind), 'of ' + schools.filter(function (s) { return s.state !== 'Done'; }).length + ' still going') + '</section>';
-
-    // Who's falling behind
-    html += '<section class="tablecard" style="margin-top:16px" aria-labelledby="fc-sch-h"><div class="card-head" style="padding:18px 20px 0"><h2 id="fc-sch-h">School by school</h2><span class="hint">Most behind first</span></div>' +
-      '<div class="scroll"><table><thead><tr><th>School</th><th>Status</th><th style="width:20%">Progress</th><th class="num">Pace</th><th class="num">Needed</th><th>Predicted finish</th><th>Last pickup</th></tr></thead><tbody>' +
-      (schools.length ? schools.map(function (s) {
-        var fin = s.state === 'Done' ? '<span class="muted">Finished ' + esc(fmtYmd(s.predicted, { month: 'short', day: 'numeric' })) + '</span>' :
-          s.predicted ? esc(fmtYmd(s.predicted, { month: 'short', day: 'numeric' })) + (s.late > 0 ? ' <span class="fc-bad small">' + s.late + 'd late</span>' : s.late < 0 ? ' <span class="fc-good small">' + (-s.late) + 'd early</span>' : '') : '<span class="muted">No pace yet</span>';
-        return '<tr><td><a class="plain" href="' + schoolHref(s.name) + '"><b>' + esc(s.name) + '</b></a><div class="small muted">' + (s.cms ? esc(s.cms) : 'No Campus Manager') + (s.ownTarget ? ' · move-out ' + esc(fmtYmd(s.target, { month: 'short', day: 'numeric' })) : '') + '</div></td>' +
-          '<td><span class="badge sm ' + FC_BADGE[s.state] + '">' + esc(s.state) + '</span></td>' +
-          '<td><div class="sprog"><i class="' + (s.state === 'Behind' || s.state === 'Stalled' ? 'bad' : s.state === 'Done' || s.state === 'On track' ? 'good' : '') + '" style="width:' + s.pct + '%"></i></div><span class="small muted">' + fmtNum(s.collected) + ' of ' + fmtNum(s.total) + '</span></td>' +
-          '<td class="num">' + (s.pending ? fcPace(s.rate) : '') + '</td><td class="num">' + (s.pending ? (s.needed == null ? '<span class="fc-bad">Past</span>' : fcPace(s.needed)) : '') + '</td>' +
-          '<td class="small" style="white-space:nowrap">' + fin + '</td>' +
-          '<td class="small" style="white-space:nowrap">' + (s.last ? esc(fmtYmd(s.last, { month: 'short', day: 'numeric' })) : '<span class="muted">None yet</span>') + '</td></tr>';
-      }).join('') : '<tr><td colspan="7"><div class="empty">No pickups on the Collection Logs for this run.</div></td></tr>') +
-      '</tbody></table></div><div class="tfoot"><span>Pace is pickups a day over the last 14 days. Needed is what it takes to finish by the target' + (run !== 'Fall' ? ', or the school\'s move-out date when it\'s set' : '') + '. From the Collection Logs.</span></div></section>';
-
-    // The team's pace
-    var people = {};
-    f.days.forEach(function (r) {
-      var p = people[r.by] = people[r.by] || { name: r.by, n: 0, days: {}, week: 0, last: '', schools: {} };
-      p.n += r.n; p.days[r.d] = (p.days[r.d] || 0) + r.n; p.schools[r.s] = 1;
-      if (ymdNum(r.d) > ymdNum(today) - 7) p.week += r.n;
+  function fcTeam(rows) {
+    var today = ymdNum(state.fc.today), people = {}, dayTot = {};
+    rows.forEach(function (r) {
+      if (!fcDone(r) || !r.d) return;
+      var n = r.by || 'Not recorded', p = people[n] = people[n] || { name: n, n: 0, days: {}, week: 0, last: '', schools: {} };
+      p.n++; p.days[r.d] = (p.days[r.d] || 0) + 1; p.schools[r.s] = 1; dayTot[r.d] = (dayTot[r.d] || 0) + 1;
+      if (ymdNum(r.d) > today - 7) p.week++;
       if (r.d > p.last) p.last = r.d;
     });
-    var plist = Object.keys(people).map(function (k2) { var p = people[k2]; var ds = Object.keys(p.days); p.active = ds.length; p.best = Math.max.apply(null, ds.map(function (d) { return p.days[d]; })); p.avg = p.n / Math.max(1, p.active); p.nschools = Object.keys(p.schools).length; return p; })
-      .sort(function (a, b2) { return b2.n - a.n; });
-    var top = Math.max.apply(null, plist.map(function (p) { return p.n; }).concat([1]));
-    var dayTot = {}; f.days.forEach(function (r) { dayTot[r.d] = (dayTot[r.d] || 0) + r.n; });
-    var bars = [], maxDay = 1, sum7 = 0;
-    for (var i = 20; i >= 0; i--) { var dk = numYmd(ymdNum(today) - i); var n = dayTot[dk] || 0; maxDay = Math.max(maxDay, n); bars.push([dk, n]); if (i < 7) sum7 += n; }
-    var bestDay = Object.keys(dayTot).sort(function (a, b2) { return dayTot[b2] - dayTot[a]; })[0];
-    var cm = f.cm || {};
-    html += '<div class="grid-2" style="margin-top:16px">' +
-      '<section class="card"><div class="card-head"><h2>Pickups a day</h2><span class="hint">Last 3 weeks</span></div>' +
-      '<div class="sbars">' + bars.map(function (x) { return '<div class="sbar" title="' + esc(fmtYmd(x[0])) + ': ' + x[1] + '"><i style="height:' + Math.max(2, Math.round(x[1] / maxDay * 110)) + 'px"></i><span>' + esc(fmtYmd(x[0], { day: 'numeric' })) + '</span></div>'; }).join('') + '</div>' +
-      '<p class="small muted" style="margin-top:12px">7-day average <b>' + fcPace(sum7 / 7) + ' a day</b>' + (bestDay ? '. Best day so far: <b>' + esc(fmtYmd(bestDay, { month: 'short', day: 'numeric' })) + '</b>, with ' + dayTot[bestDay] + '.' : '.') + '</p></section>' +
-      '<section class="card"><div class="card-head"><h2>Team pace</h2><span class="hint">Who is picking up</span></div>' +
-      (plist.length ? '<ol class="fc-people">' + plist.map(function (p) {
-        return '<li><span class="avatar">' + esc(initials(p.name)) + '</span><div class="fc-p-main"><b>' + esc(p.name) + '</b><div class="small muted">' + p.active + (p.active === 1 ? ' day' : ' days') + ' out, ' + fcPace(p.avg) + ' a day on average, best ' + p.best + ' · ' + p.nschools + (p.nschools === 1 ? ' school' : ' schools') + '</div>' +
-          '<span class="act-bar-track"><i style="width:' + Math.max(3, Math.round(p.n / top * 100)) + '%"></i></span></div>' +
-          '<div class="fc-p-n"><b>' + fmtNum(p.n) + '</b><span class="small muted">' + (p.week ? p.week + ' this week' : 'last ' + esc(fmtYmd(p.last, { month: 'short', day: 'numeric' }))) + '</span></div></li>';
-      }).join('') + '</ol>' : '<div class="empty">No pickups recorded yet.</div>') + '</section></div>';
-
-    // CM tasks: how long they take and where they're piling up
-    var keeping = (cm.doneWeek || 0) >= (cm.addedWeek || 0);
-    html += '<section class="card" style="margin-top:16px"><div class="card-head"><h2>Campus Manager tasks</h2><span class="hint">From the CM Logs</span></div>' +
-      '<div class="act-mini"><div><b>' + fmtNum(cm.open || 0) + '</b><span>Open now</span></div><div><b>' + (cm.medDays != null ? fcPace(cm.medDays) + ' days' : 'None') + '</b><span>Typical time to finish' + (cm.avgDays != null ? ' (average ' + fcPace(cm.avgDays) + ')' : '') + '</span></div>' +
-      '<div><b>' + fmtNum(cm.doneWeek || 0) + ' done</b><span>' + fmtNum(cm.addedWeek || 0) + ' added this week</span></div><div><b class="' + (keeping ? 'fc-good' : 'fc-bad') + '">' + (keeping ? 'Keeping up' : 'Falling behind') + '</b><span>' + (keeping ? 'More finished than added' : 'More added than finished') + '</span></div></div>' +
-      '<div class="grid-2" style="gap:20px"><div><h3 class="act-sub">Waiting longest</h3>' + ((cm.schools || []).length ? '<ul class="act-quiet">' + cm.schools.slice(0, 8).map(function (s) {
-        var age = ymdNum(today) - ymdNum(s.oldest);
-        return '<li><span class="avatar">' + esc(initials(s.name)) + '</span><div><b>' + esc(s.name) + '</b><div class="small muted">' + s.open + ' open' + (s.over7 ? ', ' + s.over7 + ' waiting over a week' : '') + '</div></div><span class="badge sm ' + (age > 14 ? 'b-bad' : age > 7 ? 'b-warn' : 'b-good') + '">Oldest ' + age + 'd</span></li>';
-      }).join('') + '</ul>' : '<div class="empty">No open tasks.</div>') + '</div>' +
-      '<div><h3 class="act-sub">Who finishes them (last 90 days)</h3>' + ((cm.people || []).length ? '<ol class="act-bars">' + cm.people.slice(0, 8).map(function (p) {
-        var tp = cm.people[0].done || 1;
-        return '<li><span class="act-bar-name">' + esc(p.name) + '</span><span class="act-bar-track"><i style="width:' + Math.max(3, Math.round(p.done / tp * 100)) + '%"></i></span><span class="act-bar-n">' + fmtNum(p.done) + '<small>' + (p.avgDays != null ? fcPace(p.avgDays) + ' days each' : '') + '</small></span></li>';
-      }).join('') + '</ol>' : '<div class="empty">Nothing finished yet.</div>') + '</div></div></section>' +
-      fcRhythm(f.times) +
-      '<p class="small muted" style="margin-top:12px">Delivery day forecasts start once the Delivery Log is connected.</p>';
-    b.innerHTML = html;
+    var list = Object.keys(people).map(function (k) { return people[k]; }).sort(function (a, b) { return b.n - a.n; });
+    var bars = [], max = 1, sum7 = 0;
+    for (var i = 20; i >= 0; i--) { var dk = numYmd(today - i), n = dayTot[dk] || 0; max = Math.max(max, n); bars.push([dk, n]); if (i < 7) sum7 += n; }
+    var best = Object.keys(dayTot).sort(function (a, b) { return dayTot[b] - dayTot[a]; })[0];
+    return '<div class="grid-2"><section class="card"><div class="card-head"><h2>Pickups a day</h2><span class="hint">Last 3 weeks</span></div><div class="sbars">' +
+      bars.map(function (x) { return '<div class="sbar" title="' + esc(fmtYmd(x[0])) + ': ' + x[1] + '"><i style="height:' + Math.max(2, Math.round(x[1] / max * 110)) + 'px"></i><span>' + esc(fmtYmd(x[0], { day: 'numeric' })) + '</span></div>'; }).join('') + '</div>' +
+      '<p class="small muted" style="margin-top:12px">' + sum7 + ' in the last 7 days.' + (best ? ' Best day so far: <b>' + fcDay(best) + '</b>, with ' + dayTot[best] + '.' : '') + '</p></section>' +
+      '<section class="card"><div class="card-head"><h2>Team pace</h2><span class="hint">Who is picking up</span></div>' + (list.length ? '<ol class="fc-people">' + list.map(function (p) {
+        var ds = Object.keys(p.days), ns = Object.keys(p.schools).length;
+        return '<li><span class="avatar">' + esc(initials(p.name)) + '</span><div class="fc-p-main"><b>' + esc(p.name) + '</b><div class="small muted">' + ds.length + (ds.length === 1 ? ' day' : ' days') + ' out, ' + fcPace(p.n / ds.length) + ' a day on average, best ' + Math.max.apply(null, ds.map(function (d) { return p.days[d]; })) + (fcFilters().s ? '' : ' · ' + ns + (ns === 1 ? ' school' : ' schools')) + '</div>' +
+          '<span class="act-bar-track"><i style="width:' + Math.max(3, Math.round(p.n / list[0].n * 100)) + '%"></i></span></div><div class="fc-p-n"><b>' + fmtNum(p.n) + '</b><span class="small muted">' + (p.week ? p.week + ' this week' : 'last ' + fcDay(p.last)) + '</span></div></li>';
+      }).join('') + '</ol>' : '<div class="empty">No pickups recorded here yet.</div>') + '</section></div>';
   }
+
+  function fcTasks(tasks) {
+    var today = ymdNum(state.fc.today), f = fcFilters();
+    var open = tasks.filter(fcOpen), took = [], done7 = 0, add7 = 0, who = {}, groups = {};
+    tasks.forEach(function (t) {
+      if (t.a0 && ymdNum(t.a0) > today - 7) add7++;
+      if (t.st !== 'Completed' || !t.d || ymdNum(t.d) < today - 90) return;
+      if (ymdNum(t.d) > today - 7) done7++;
+      var n = t.by || 'Not recorded', p = who[n] = who[n] || { name: n, n: 0, took: [] };
+      p.n++;
+      if (t.a0 && t.d >= t.a0) { var k = ymdNum(t.d) - ymdNum(t.a0); took.push(k); p.took.push(k); }
+    });
+    open.forEach(function (t) {
+      var k = !f.s ? t.s : f.h === null ? fcKey(t.h) : fcKey(t.r);
+      var g = groups[k] = groups[k] || { k: k, name: !f.s ? fcSchool(t.s) : f.h === null ? t.h || 'No hall' : 'Room ' + (t.r || 'not set'), n: 0, over: 0, old: 0 };
+      var age = t.a0 ? today - ymdNum(t.a0) : 0; g.n++; if (age > 7) g.over++; g.old = Math.max(g.old, age);
+    });
+    took.sort(function (a, b) { return a - b; });
+    var med = took.length ? (took[Math.floor((took.length - 1) / 2)] + took[Math.ceil((took.length - 1) / 2)]) / 2 : null;
+    var days = function (n) { return fcPace(n) + (n === 1 ? ' day' : ' days'); };
+    var gl = Object.keys(groups).map(function (k) { return groups[k]; }).sort(function (a, b) { return b.over - a.over || b.old - a.old; }).slice(0, 8);
+    var pl = Object.keys(who).map(function (k) { return who[k]; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 8);
+    var keep = done7 >= add7;
+    return '<section class="card"><div class="card-head"><h2>Campus Manager tasks</h2><span class="hint">From the CM Logs</span></div>' +
+      '<div class="act-mini"><div><b>' + fmtNum(open.length) + '</b><span>Open now</span></div><div><b>' + (med == null ? 'None yet' : days(med)) + '</b><span>Typical time to finish</span></div>' +
+      '<div><b>' + done7 + ' done</b><span>' + add7 + ' added this week</span></div><div><b class="' + (keep ? 'fc-good' : 'fc-bad') + '">' + (keep ? 'Keeping up' : 'Falling behind') + '</b><span>' + (keep ? 'Finishing at least as many as added' : 'More added than finished') + '</span></div></div>' +
+      '<div class="grid-2" style="gap:20px"><div><h3 class="act-sub">Waiting longest</h3>' + (gl.length ? '<ul class="act-quiet fc-wl">' + gl.map(function (g) {
+        return '<li><div><b>' + esc(g.name) + '</b><div class="small muted">' + g.n + ' open' + (g.over ? ', ' + g.over + ' over a week' : '') + '</div></div><span class="badge sm ' + (g.old > 14 ? 'b-bad' : g.old > 7 ? 'b-warn' : 'b-good') + '">Oldest ' + g.old + 'd</span></li>';
+      }).join('') + '</ul>' : '<div class="empty">No open tasks here.</div>') + '</div><div><h3 class="act-sub">Who finishes them (last 90 days)</h3>' + (pl.length ? '<ol class="act-bars">' + pl.map(function (p) {
+        return '<li><span class="act-bar-name">' + esc(p.name) + '</span><span class="act-bar-track"><i style="width:' + Math.max(3, Math.round(p.n / pl[0].n * 100)) + '%"></i></span><span class="act-bar-n">' + fmtNum(p.n) + '<small>' + (p.took.length ? days(p.took.reduce(function (a, b) { return a + b; }, 0) / p.took.length) + ' each' : '') + '</small></span></li>';
+      }).join('') + '</ol>' : '<div class="empty">Nothing finished in the last 90 days.</div>') + '</div></div></section>';
+  }
+
+  function paintForecast() {
+    var b = $('#season-body'), fc = state.fc;
+    if (!b || !fc || parseRoute().name !== 'season' || state.seasonMode !== 'forecast') return;
+    var f = fcFilters();
+    var tasks = fc.tasks.filter(fcInPlace);
+    var rows = fc.pickups.filter(function (r) { return fcInRun(r) && fcInPlace(r) && (!f.p || r.p === f.p); });
+    var target = fcTargetFor(f.s), all = fcCalc(rows, fc.today, target);
+    var what = (f.p ? f.p + ' ' : '') + (f.run === 'Fall' ? 'fall pickups' : 'year-long pickups');
+    var head;
+    if (!all.total) head = 'No ' + esc(what) + ' are on the Collection Log here.';
+    else if (!all.pending) head = all.total === 1 ? 'The one pickup here is <span class="fc-good">done</span>.' : 'All ' + fmtNum(all.total) + ' ' + esc(what) + ' here are <span class="fc-good">done</span>.';
+    else if (all.total === 1) head = 'The one pickup here is still waiting.';
+    else if (!all.predicted) head = '<b>' + fmtNum(all.pending) + '</b> of ' + fmtNum(all.total) + ' ' + esc(what) + ' are still waiting. There\'s been no pickup in the last 14 days, so there\'s no finish date yet.';
+    else head = '<b>' + fmtNum(all.pending) + '</b> of ' + fmtNum(all.total) + ' ' + esc(what) + ' are still waiting. At today\'s pace of <b>' + fcRate(all.rate) + '</b> they finish on <b>' + esc(fmtYmd(all.predicted, { weekday: 'short', month: 'short', day: 'numeric' })) + '</b>, ' +
+      (all.late > 0 ? '<span class="fc-bad">' + all.late + (all.late === 1 ? ' day' : ' days') + ' after</span> the target.' : all.late < 0 ? '<span class="fc-good">' + (-all.late) + (all.late === -1 ? ' day' : ' days') + ' before</span> the target.' : 'right on the target.');
+    var kpi = function (label, v, note) { return '<div class="kpi"><span class="label">' + label + '</span><span class="value">' + v + '</span><span class="small muted">' + note + '</span></div>'; };
+    var places = !f.s ? null : f.h === null ? fcGroup(rows, 'h') : fcGroup(rows, 'r');
+    var fourth;
+    if (!f.s) {
+      var by = {}; rows.forEach(function (r) { (by[r.s] = by[r.s] || []).push(r); });
+      var st = Object.keys(by).map(function (id) { return fcCalc(by[id], fc.today, fcTargetFor(id)).state; });
+      fourth = kpi('Schools behind', st.filter(function (x) { return x === 'Behind' || x === 'Stalled'; }).length, 'of ' + st.filter(function (x) { return x !== 'Done'; }).length + ' still going');
+    } else {
+      var left = places.filter(function (g) { return g.rows.some(function (r) { return !fcDone(r); }); }).length;
+      fourth = kpi(f.h === null ? 'Halls left' : 'Rooms left', left, 'of ' + places.length);
+    }
+    var link = f.s ? '<a class="btn sm" href="' + schoolHref(fcSchool(f.s)) + '">Open school page</a>' : '';
+    b.innerHTML = '<div class="stack">' + fcBar() +
+      '<section class="card fc-hero"><div class="fc-hero-top"><p class="fc-head">' + head + '</p>' + (all.total ? '<span class="badge ' + FC_BADGE[all.state] + '">' + all.state + '</span>' : '') + link + '</div>' + (f.r === null ? fcChart(rows, all, target, fc.today) : '') + '</section>' +
+      (all.total ? '<section class="kpis">' + kpi('Picked up', fmtNum(all.collected), all.pct + '% of ' + fmtNum(all.total)) +
+        kpi('Pace', all.pending ? fcRate(all.rate).replace(/ (a day|a week)$/, '<small> $1</small>') : 'Done', !all.pending ? 'nothing left' : all.needed == null ? 'the target date has passed' : 'needs ' + fcRate(all.needed) + ' to finish on time') +
+        kpi('Predicted finish', all.predicted ? fcDay(all.predicted) : '<span class="muted">Not yet</span>', 'target ' + fcDay(target) + (target !== fcTarget(f.run, fc.today) ? ', their move-out' : '')) + fourth + '</section>' : '') +
+      fcBreakdown(rows) + fcDetail(rows, tasks) + (f.r === null ? fcTeam(rows) + fcTasks(tasks) + fcRhythm(rows) : '') +
+      '<p class="small muted">Delivery day forecasts start once the Delivery Log is connected.</p></div>';
+  }
+
   var seasonTimer = null;
   function startSeasonRefresh() {
     clearInterval(seasonTimer);
+    state.seasonAt = Date.now();
     seasonTimer = setInterval(function () {
       if (parseRoute().name !== 'season') { clearInterval(seasonTimer); return; }
       if (document.hidden || state.modal) return;
-      if (state.seasonMode === 'forecast') { loadForecast(); return; }
+      if (state.seasonMode === 'forecast') { if (Date.now() - (state.fcAt || 0) > 110000) loadForecast(true); return; }
+      if (Date.now() - (state.seasonAt || 0) < 290000) return;
+      state.seasonAt = Date.now();
       seasonApi().then(function (r) { state.season = r; paintSeason(); }).catch(function () { /* next time */ });
-    }, 5 * 60 * 1000);
+    }, 60 * 1000);
   }
 
   /* ---------------------------------------------------------------- */
@@ -4855,7 +5004,7 @@
 
   function restockRows() {
     var r = state.restock, g = restockGrowth() / 100, pf = state.rsProduct || 'All';
-    return r.rows.filter(function (x) { return pf === 'All' || x.productName === pf; }).map(function (x) {
+    return r.rows.filter(function (x) { return (pf === 'All' || x.productName === pf) && (!state.rsSchool || x.school === state.rsSchool); }).map(function (x) {
       var base = x.now;
       var forecast = Math.ceil(base * (1 + g));
       var onHand = (x.owned || 0) + (x.atSchool || 0) + (x.inStorage || 0);
@@ -4884,6 +5033,7 @@
     return '<div class="row" style="justify-content:space-between;margin-top:16px;gap:12px"><div class="row" style="gap:12px">' +
       '<div class="field" style="width:150px"><label for="rs-growth">Growth %</label><input id="rs-growth" type="number" step="1" value="' + restockGrowth() + '"></div>' +
       '<div class="field" style="width:240px"><label for="rs-product">Product</label><select id="rs-product">' + ['All'].concat(Object.keys(names).sort()).map(function (n) { return '<option value="' + esc(n) + '"' + (n === pf ? ' selected' : '') + '>' + (n === 'All' ? 'All products' : esc(n)) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field" style="width:240px"><label for="rs-school">School</label><select id="rs-school"><option value="">All schools</option>' + Object.keys(r.rows.reduce(function (o, x) { o[x.school] = 1; return o; }, {})).sort().map(function (n) { return '<option value="' + esc(n) + '"' + (n === state.rsSchool ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></div>' +
       '<label class="row" style="gap:8px;align-self:flex-end;padding-bottom:10px"><input type="checkbox" id="rs-short"' + (state.rsShort ? ' checked' : '') + '> Only schools that need units</label></div>' +
       '<button type="button" class="btn sm" data-action="export-restock" style="align-self:flex-end">' + icon('file', 14, 2) + 'Export purchase list</button></div>' +
       '<section class="card" style="gap:10px;margin:16px 0"><div class="card-head"><h2>Draft purchase list</h2><span class="small muted">Forecast for ' + esc(r.thisSeason.replace(/^(\d{4})-(\d{2})$/, function (m, a, b) { return (Number(a) + 1) + '-' + String(Number(b) + 1).padStart(2, '0'); })) + ' at +' + restockGrowth() + '%</span></div>' +
@@ -4960,7 +5110,7 @@
         x.groups.map(function (g) { return '<td style="text-align:center"><span class="small ' + (g.done === g.total ? 'ob-ok' : '') + '">' + g.done + '/' + g.total + '</span></td>'; }).join('') +
         '<td class="small">' + (x.next ? esc(x.next) : '<span class="badge b-good">Done</span>') + '</td><td class="small muted">' + esc(relTime(x.startedAt)) + '</td></tr>';
     }).join('') : '<tr><td colspan="8"><div class="empty">No schools are being onboarded. Pick a new school above to start its checklist.</div></td></tr>';
-    b.innerHTML = picker + '<section class="tablecard" style="margin-top:20px" aria-label="Schools being onboarded"><div class="scroll"><table><thead><tr><th>School</th><th style="width:20%">Progress</th>' +
+    b.innerHTML = picker + '<section class="tablecard" style="margin-top:20px" aria-label="Schools being onboarded"><div class="scroll"><table data-tf="onboarding" data-tf-cols="Next step"><thead><tr><th>School</th><th style="width:20%">Progress</th>' +
       ['Contract', 'Website', 'Operations', 'Stock'].map(function (h) { return '<th style="text-align:center">' + h + '</th>'; }).join('') + '<th>Next step</th><th>Started</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   }
 
@@ -5027,7 +5177,7 @@
     }
     if (can('inventory')) {
       items.push({ group: 'Go to', tag: icon('layers', 16), label: 'Inventory', sub: 'Stock by location', href: '#/inventory', raw: true });
-      items.push({ group: 'Go to', tag: icon('spark', 16), label: 'Season board', sub: 'Delivery and collection progress', href: '#/season', raw: true });
+      if (isSuperAdmin()) items.push({ group: 'Go to', tag: icon('spark', 16), label: 'Season board', sub: 'Delivery and collection progress', href: '#/season', raw: true });
       if (can('onboarding')) items.push({ group: 'Go to', tag: icon('clip', 16), label: 'Onboarding', sub: 'New school checklists', href: '#/onboarding', raw: true });
       items.push({ group: 'Go to', tag: icon('layers', 16), label: 'Restock planner', sub: 'Inventory', href: '#/inventory?tab=restock', raw: true });
       items.push({ group: 'Go to', tag: icon('layers', 16), label: 'Shipments log', sub: 'Inventory', href: '#/inventory?tab=log', raw: true });
@@ -5144,7 +5294,10 @@
     if (name === 'portal-jump' && el) return portalJump(el.getAttribute('data-target'));
     if (name === 'portal-tab' && el) return portalTab(el.getAttribute('data-tab'));
     if (name === 'welcome-enter') return enterPangia();
-    if (name === 'fc-run' && el) { state.fcRun = el.getAttribute('data-run'); return loadForecast(); }
+    if (name === 'fc-run' && el) { state.fcF = { run: el.getAttribute('data-run'), s: fcFilters().s, h: null, r: null, p: '' }; state.tf = {}; return paintForecast(); }
+    if (name === 'fc-clear') { fcFilters().p = ''; return fcGo('', null, null); }
+    if (name === 'fc-tab' && el) { state.fcTab = el.getAttribute('data-tab'); return paintForecast(); }
+    if (name === 'fc-go' && el) return fcGo(el.getAttribute('data-s'), el.getAttribute('data-h'), el.getAttribute('data-r'));
     if (name === 'act-days' && el) { state.actDays = Number(el.getAttribute('data-days')) || 7; document.querySelectorAll('[data-action="act-days"]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === el)); }); var ab = $('#act-body'); if (ab) ab.style.opacity = '.5'; return loadActivityPage().then(function () { var ab2 = $('#act-body'); if (ab2) ab2.style.opacity = ''; }); }
     if (name === 'act-person' && el) return openPersonActivity(el.getAttribute('data-id'));
     if (name === 'tour') { closePalette(); return showWelcome(); }
@@ -5442,7 +5595,16 @@
   });
 
   document.addEventListener('change', function (e) {
-    if (e.target.id === 'fc-target' && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value) && state.fc) { try { localStorage.setItem('pangia_fc_target_' + state.fc.run, e.target.value); } catch (er) { /* private mode */ } paintForecast(); var ti = $('#fc-target'); if (ti) ti.focus(); return; }
+    if (e.target.id === 'fc-target' && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value) && state.fc) { try { localStorage.setItem('pangia_fc_target_' + fcFilters().run, e.target.value); } catch (er) { /* private mode */ } paintForecast(); var ti = $('#fc-target'); if (ti) ti.focus(); return; }
+    if (e.target.classList && e.target.classList.contains('fc-sel') && state.fc) {
+      var ff = fcFilters(), fv = e.target.value, fid = e.target.id, one = fv === '*' ? null : fv;
+      if (fid === 'fc-s') { ff.p = ''; fcGo(fv, null, null); }
+      else if (fid === 'fc-h') fcGo(ff.s, one, null);
+      else if (fid === 'fc-r') fcGo(ff.s, ff.h, one);
+      else { ff.p = fv; fcGo(ff.s, ff.h, ff.r); }
+      var again = document.getElementById(fid); if (again) again.focus({ preventScroll: true });
+      return;
+    }
     var pg = e.target.closest && e.target.closest('select[data-program]');
     if (pg) {
       var pv = pg.value === 'auto' ? null : pg.value === 'on';
@@ -5464,6 +5626,7 @@
     if (e.target.id === 'ad-school') return fillAddonCounts();
     if (e.target.id === 'pm-role') return personHint();
     if (e.target.id === 'rs-growth') { var gv = Math.max(-90, Math.min(300, Math.round(Number(e.target.value) || 0))); try { localStorage.setItem('pangia_growth', String(gv)); } catch (er) { /* private mode */ } return paintInventory(); }
+    if (e.target.id === 'rs-school') { state.rsSchool = e.target.value; return paintInventory(); }
     if (e.target.id === 'rs-product') { state.rsProduct = e.target.value; return paintInventory(); }
     if (e.target.classList && e.target.classList.contains('ob-item')) return saveOnboarding({ school: e.target.getAttribute('data-school'), item: e.target.getAttribute('data-item'), done: e.target.checked }, e.target);
     if (e.target.id === 'rs-short') { state.rsShort = e.target.checked; return paintInventory(); }
@@ -5477,6 +5640,7 @@
       var cu = ((state.fin || {}).customers || []).filter(function (c) { return norm(c.school) === norm(e.target.value); })[0];
       if (cu) { if (cu.qbName) $('#i-customer').value = cu.qbName; if (cu.terms) $('#i-terms').value = cu.terms; }
     }
+    if (e.target.id === 'contact-role') { state.contactRole = e.target.value; return repaintContacts(); }
     if (e.target.id === 'contact-school') {
       state.contactSchool = e.target.value;
       repaintContacts();
@@ -5800,13 +5964,105 @@
     });
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Table filters. Any table (or list of .rowlink) with data-tf gets  */
+  /* a search box and a dropdown for each column in data-tf-cols.      */
+  /* "Role@role" reads the row's data-f-role instead of a column.      */
+  /* data-tf-q="0" leaves the search out, where the page has its own.  */
+  /* ---------------------------------------------------------------- */
+
+  function tfState(id) { state.tf = state.tf || {}; return state.tf[id] = state.tf[id] || { q: '', sel: {} }; }
+  function tfActive(st) { return !!(st.q || Object.keys(st.sel).length); }
+  function tfRows(el) {
+    if (el.tagName !== 'TABLE') return Array.prototype.slice.call(el.querySelectorAll('.rowlink'));
+    return Array.prototype.filter.call(el.tBodies[0] ? el.tBodies[0].rows : [], function (r) { return !r.hasAttribute('data-total') && !(r.cells.length === 1 && r.cells[0].colSpan > 1); });
+  }
+  // A cell's filter values: data-v="A|B", or its chips, or the first text in it.
+  function tfCell(td) {
+    if (!td) return [];
+    if (td.hasAttribute('data-v')) return td.getAttribute('data-v').split('|');
+    var w = document.createTreeWalker(td, NodeFilter.SHOW_TEXT), n;
+    var chips = td.querySelectorAll('.chip');
+    if (chips.length) return Array.prototype.map.call(chips, function (c) { return c.textContent.trim(); });
+    while ((n = w.nextNode())) if (n.nodeValue.trim()) return [n.nodeValue.trim()];
+    return [];
+  }
+
+  function tfApply(el) {
+    var id = el.getAttribute('data-tf'), st = tfState(id), rows = tfRows(el);
+    var key = JSON.stringify(st), seen = el._tf;
+    if (seen && seen.bar.isConnected && seen.key === key && seen.n === rows.length && seen.a === rows[0] && seen.z === rows[rows.length - 1]) return;
+    var heads = el.tagName === 'TABLE' && el.tHead ? Array.prototype.map.call(el.tHead.rows[0].cells, function (c) { return c.textContent.trim(); }) : [];
+    var cols = (el.getAttribute('data-tf-cols') || '').split(',').filter(Boolean).map(function (c) { var p = c.split('@'); return { label: p[0], attr: p[1] ? 'data-f-' + p[1] : '', i: heads.indexOf(p[0]) }; })
+      .filter(function (c) { return c.attr || c.i !== -1; });
+    var bar = seen && seen.bar.isConnected ? seen.bar : null;
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'tf-bar';
+      bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Table filters'); bar.setAttribute('data-tf-for', id);
+      bar.innerHTML = (el.getAttribute('data-tf-q') === '0' ? '' : '<input type="search" class="tf-q" placeholder="Search" aria-label="Search this table" autocomplete="off" value="' + esc(st.q) + '">') +
+        cols.map(function (c) { return '<select class="tf-sel" data-col="' + esc(c.label) + '" aria-label="Filter by ' + esc(c.label.toLowerCase()) + '"></select>'; }).join('') +
+        '<button type="button" class="btn sm tf-clear" hidden>Clear</button><span class="small muted tf-n" role="status"></span>';
+      var spot = el.closest('.scroll') || el;
+      spot.parentNode.insertBefore(bar, spot);
+    }
+    var vals = rows.map(function (r) { return r._tfv || (r._tfv = cols.map(function (c) { return (c.attr ? (r.getAttribute(c.attr) || '').split('|') : tfCell(r.cells[c.i])).filter(Boolean); })); });
+    var shownSel = 0;
+    cols.forEach(function (c, ci) {
+      var s = bar.querySelector('.tf-sel[data-col="' + c.label + '"]'), set = {}, cur = st.sel[c.label] || '';
+      vals.forEach(function (v) { v[ci].forEach(function (x) { set[x] = 1; }); });
+      if (cur) set[cur] = 1;
+      var list = Object.keys(set).sort(function (a, b) { return a.localeCompare(b, 'en', { numeric: true }); });
+      var html = '<option value="">' + esc(c.label) + ': all</option>' + list.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('');
+      if (s._html !== html) { s.innerHTML = html; s._html = html; }
+      s.value = cur;
+      s.hidden = list.length < 2 && !cur;
+      s.classList.toggle('on', !!cur);
+      if (!s.hidden) shownSel++;
+    });
+    var q = st.q.toLowerCase().trim(), shown = 0, on = tfActive(st);
+    rows.forEach(function (r, i) {
+      var ok = cols.every(function (c, ci) { return !st.sel[c.label] || vals[i][ci].indexOf(st.sel[c.label]) !== -1; }) && (!q || r.textContent.toLowerCase().indexOf(q) !== -1);
+      if (r.hidden === ok) r.hidden = !ok;
+      if (ok) shown++;
+    });
+    if (el.tagName === 'TABLE') Array.prototype.forEach.call(el.querySelectorAll('tr[data-total]'), function (r) { r.hidden = on; });
+    var msg = !on ? '' : shown ? fmtNum(shown) + ' of ' + fmtNum(rows.length) : 'Nothing matches';
+    var ns = bar.querySelector('.tf-n'); if (ns.textContent !== msg) ns.textContent = msg;
+    bar.querySelector('.tf-clear').hidden = !on;
+    bar.hidden = !on && (rows.length < 5 || (!shownSel && !bar.querySelector('.tf-q')));
+    if (on) el.setAttribute('data-tf-on', ''); else el.removeAttribute('data-tf-on');
+    el._tf = { bar: bar, key: key, n: rows.length, a: rows[0], z: rows[rows.length - 1] };
+  }
+  function tfAll() { Array.prototype.forEach.call(document.querySelectorAll('[data-tf]'), function (el) { try { tfApply(el); } catch (e) { console.warn('Table filter failed', e); } }); }
+
+  document.addEventListener('input', function (e) {
+    if (!e.target.classList || !e.target.classList.contains('tf-q')) return;
+    tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')).q = e.target.value; tfAll();
+  });
+  document.addEventListener('change', function (e) {
+    if (!e.target.classList || !e.target.classList.contains('tf-sel')) return;
+    var st = tfState(e.target.closest('[data-tf-for]').getAttribute('data-tf-for')), c = e.target.getAttribute('data-col');
+    if (e.target.value) st.sel[c] = e.target.value; else delete st.sel[c];
+    tfAll();
+  });
+  document.addEventListener('click', function (e) {
+    var c = e.target.closest && e.target.closest('.tf-clear');
+    if (!c) return;
+    var bar = c.closest('[data-tf-for]');
+    state.tf[bar.getAttribute('data-tf-for')] = { q: '', sel: {} };
+    var q = bar.querySelector('.tf-q'); if (q) q.value = '';
+    tfAll();
+    (q || bar.querySelector('.tf-sel') || bar).focus();
+  });
+
   function initButtonFx() {
-    tagButtons(document);
+    tagButtons(document); tfAll();
     var queued = false;
     new MutationObserver(function () {
       if (queued) return;
       queued = true;
-      requestAnimationFrame(function () { queued = false; tagButtons(document); });
+      requestAnimationFrame(function () { queued = false; tagButtons(document); tfAll(); });
     }).observe(document.body, { childList: true, subtree: true });
 
     // The fill grows from where the pointer came in.
